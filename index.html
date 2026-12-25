@@ -21,11 +21,11 @@ html,body{margin:0;height:100%;background:#0b1024;color:#e8f0ff;font-family:syst
 (function(){var o=Element.prototype.requestPointerLock;if(!o)return;Element.prototype.requestPointerLock=function(){var r=o.apply(this,arguments);if(r&&r.catch)r.catch(function(e){console.warn("pointer lock: "+e)});return r}})();
 if(!matchMedia("(any-pointer:fine)").matches)document.getElementById("pc").hidden=false;
 var s=document.createElement("script");
-s.src="Build/0dceba679f21d6bf752a5c8d39650c11.loader.js";
+s.src="Build/b33b4b86306afc0ca9a105ef937fa18c.loader.js";
 s.onload=function(){
   createUnityInstance(document.getElementById("c"),{
-    dataUrl:"Build/0f16169a37075bab9dddd5c76566465d.data.unityweb",frameworkUrl:"Build/5373f69e00e07a41e87ce03697db2dff.framework.js.unityweb",codeUrl:"Build/21ee9a3bafebe6dceadae6cd688e6ab4.wasm.unityweb",
-    streamingAssetsUrl:"StreamingAssets",companyName:"Lumiere",productName:"PACKET ADVENTURE",productVersion:"1.0.1"
+    dataUrl:"Build/a74556cccedbbc7c811fa3693356e4ce.data.unityweb",frameworkUrl:"Build/5373f69e00e07a41e87ce03697db2dff.framework.js.unityweb",codeUrl:"Build/c4f477349d219f4a2ea08756a659a18f.wasm.unityweb",
+    streamingAssetsUrl:"StreamingAssets",companyName:"Lumiere",productName:"PACKET ADVENTURE",productVersion:"1.0.2"
   },function(p){document.getElementById("fill").style.width=(p*100)+"%"}).then(function(){document.getElementById("load").remove()}).catch(function(e){document.getElementById("msg").textContent="起動できませんでした："+e});
 };
 document.body.appendChild(s);
