@@ -89,7 +89,7 @@ namespace PacketAdventure.Game
             Player = p.AddComponent<PlayerController>(); Cam.Target = p.transform; HideNear.Player = p.transform; Player.Cam = Cam;
             robot = RobotModel.Create(p.transform); Player.Model = robot;
             Bench = new GameObject("Workbench").AddComponent<Workbench>(); Bench.Init(Camera);
-            Ui = new GameObject("UI").AddComponent<Ui>(); Ui.Init(this);
+            Ui = new GameObject("UI").AddComponent<Ui>(); Ui.Init(this); gameObject.AddComponent<LabelDirector>();
             Sfx.Init(gameObject);
             foreach (var o in new[] { CityObs, Bench.Obs })
             {

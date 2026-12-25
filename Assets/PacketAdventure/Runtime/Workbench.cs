@@ -70,8 +70,8 @@ namespace PacketAdventure.Game
             var g = DeviceModels.Build(d, transform);
             g.transform.localScale = Vector3.one * Size;
             g.transform.position = Obs.Pos(d);
-            var t = Art.Text(g.transform, d.name, new Vector3(0, DeviceModels.HeightOf(d.kind) + 1.2f, 0), 1.35f, Color.Lerp(DeviceModels.ColorOf(d.kind), Color.white, 0.6f));
-            t.gameObject.AddComponent<Billboard>().Upright = false;
+            var t = Art.Text(g.transform, d.name, new Vector3(0, DeviceModels.HeightOf(d.kind), 0), 1.35f, Color.Lerp(DeviceModels.ColorOf(d.kind), Color.white, 0.6f));
+            t.gameObject.AddComponent<Billboard>().Lift = 2.1f * Size;
             Models[d.id] = g;
         }
 
@@ -174,7 +174,7 @@ namespace PacketAdventure.Game
 
         private string Hit(Ray ray)
         {
-            if (Physics.Raycast(ray, out var h, 300)) foreach (var kv in Models) if (h.transform == kv.Value.transform || h.transform.IsChildOf(kv.Value.transform)) return kv.Key;
+            if (Physics.Raycast(ray, out var h, 300, ~0, QueryTriggerInteraction.Ignore)) foreach (var kv in Models) if (h.transform == kv.Value.transform || h.transform.IsChildOf(kv.Value.transform)) return kv.Key;
             return "";
         }
     }

@@ -343,15 +343,17 @@ namespace PacketAdventure.Game
         }
     }
 
-    /// <summary>いつもカメラの方を向く（看板・名札）。</summary>
+    /// <summary>いつもカメラの方を向く（実験・構築モードの名札）。Lift だけ画面の上へずらし、機体に重ねない。</summary>
     public sealed class Billboard : MonoBehaviour
     {
-        public bool Upright = true;
+        public float Lift; private Vector3 home;
+        private void Awake() => home = transform.localPosition;
         private void LateUpdate()
         {
             var cam = Camera.main;
             if (cam == null) return;
-            transform.rotation = Upright ? Quaternion.Euler(0, cam.transform.eulerAngles.y, 0) : cam.transform.rotation;
+            transform.rotation = cam.transform.rotation;
+            transform.position = transform.parent.TransformPoint(home) + cam.transform.up * Lift;
         }
     }
 }

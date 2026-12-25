@@ -89,6 +89,13 @@ namespace PacketAdventure.EditorTools
                 m.SetFloat("_ZWrite", 0); m.SetFloat("_Cull", 0); m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); m.renderQueue = (int)RenderQueue.Transparent;
                 m.SetShaderPassEnabled("DepthOnly", false); m.SetShaderPassEnabled("ShadowCaster", false);
             });
+            Mat("Plate", "Universal Render Pipeline/Unlit", m =>   // 浮かぶ文字の下地（文字より先に描く）
+            {
+                m.SetFloat("_Surface", 1); m.SetFloat("_Blend", 0); m.SetOverrideTag("RenderType", "Transparent"); m.SetColor("_BaseColor", new Color(0.02f, 0.03f, 0.09f, 0.74f));
+                m.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha); m.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha); m.SetFloat("_SrcBlendAlpha", (float)BlendMode.One); m.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+                m.SetFloat("_ZWrite", 0); m.SetFloat("_Cull", 0); m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); m.renderQueue = (int)RenderQueue.Transparent - 1;
+                m.SetShaderPassEnabled("DepthOnly", false); m.SetShaderPassEnabled("ShadowCaster", false);
+            });
             Mat("Sky", "PacketAdventure/Sky", m => { });
             var settings = AssetDatabase.LoadAssetAtPath<GraphicsSettings>("ProjectSettings/GraphicsSettings.asset");
             var so = new SerializedObject(settings);
@@ -125,7 +132,7 @@ namespace PacketAdventure.EditorTools
 
         private static void Player()
         {
-            PlayerSettings.productName = "PACKET ADVENTURE"; PlayerSettings.companyName = "Lumiere"; PlayerSettings.bundleVersion = "1.0.1";
+            PlayerSettings.productName = "PACKET ADVENTURE"; PlayerSettings.companyName = "Lumiere"; PlayerSettings.bundleVersion = "1.0.2";
             PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.defaultScreenWidth = 1600; PlayerSettings.defaultScreenHeight = 900; PlayerSettings.defaultIsNativeResolution = true;
             PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow; PlayerSettings.resizableWindow = true; PlayerSettings.runInBackground = false;

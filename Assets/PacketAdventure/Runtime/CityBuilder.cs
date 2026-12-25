@@ -12,8 +12,8 @@ namespace PacketAdventure.Game
 
     public sealed class Gate : MonoBehaviour
     {
-        public string A, B; public GameObject Barrier; public TMPro.TextMeshPro Sign;
-        public void Set(bool open, string text) { Barrier.SetActive(!open); Sign.text = text; }
+        public string A, B; public GameObject Barrier; public TMPro.TextMeshPro[] Signs;
+        public void Set(bool open, string text) { Barrier.SetActive(!open); foreach (var s in Signs) s.text = text; }
     }
 
     /// <summary>都市の見た目と当たり判定を組み立てる。中身（機器・住民・隠しデータ）は Content の表から置く。</summary>
@@ -77,7 +77,7 @@ namespace PacketAdventure.Game
             var big = d.kind == DeviceKind.Firewall || d.kind == DeviceKind.Gateway;
             Devices[d.id] = Mark(g, Target.Device, d.id, d.name, big ? 6f : 4.4f, DeviceModels.HeightOf(d.kind));
             var plate = Art.Text(g.transform, d.name, new Vector3(0, DeviceModels.HeightOf(d.kind) + 0.75f, 0), 0.62f, Color.Lerp(DeviceModels.ColorOf(d.kind), Color.white, 0.55f));
-            plate.gameObject.AddComponent<Billboard>();
+            plate.gameObject.AddComponent<WorldLabel>();
         }
 
         private void Block(Vector3 at, Vector3 size, string area)
@@ -175,7 +175,7 @@ namespace PacketAdventure.Game
                     var h = R(1.3f, 2.1f);
                     k.At(at); k.Cyl(metal, Vector3.zero, 0.95f, 0.45f, 1.05f, 20); k.Ring(line, new Vector3(0, 0.44f, 0), 1.0f, 0.035f, 24); k.Cyl(trunk, new Vector3(0, 0.4f, 0), 0.13f, h, 0.08f, 10);
                     var lk = new MeshKit(); lk.Ball(leaf, new Vector3(0, 0.2f, 0), 0.95f, 0.85f, 18); lk.Ball(leaf, new Vector3(0.5f, -0.2f, 0.3f), 0.6f, 0.85f, 14); lk.Ball(leaf, new Vector3(-0.45f, -0.25f, -0.3f), 0.62f, 0.85f, 14);
-                    var lg = lk.Build(root, "葉"); lg.transform.localPosition = at + Vector3.up * (h + 0.7f); lg.AddComponent<HideNear>();
+                    var lg = lk.Build(root, "葉"); lg.transform.localPosition = at + Vector3.up * (h + 0.7f); lg.AddComponent<HideNear>(); WorldLabel.Block(lg.transform, new Vector3(0, -0.05f, 0), new Vector3(1.9f, 1.7f, 1.6f));
                     var g = new GameObject("木") { layer = 2 }; g.transform.SetParent(root, false); g.transform.localPosition = at + Vector3.up; var col = g.AddComponent<CapsuleCollider>(); col.radius = 0.9f; col.height = 3;
                 }
                 else { k.At(at, rnd.Next(8) * 45); k.Box(metal, new Vector3(0, 0.42f, 0), new Vector3(1.7f, 0.1f, 0.55f), 0.03f); k.Box(line, new Vector3(0, 0.35f, 0), new Vector3(1.5f, 0.03f, 0.35f), 0.01f); foreach (var s in new[] { -0.65f, 0.65f }) k.Box(dark, new Vector3(s, 0.2f, 0), new Vector3(0.12f, 0.4f, 0.45f), 0.02f); }
@@ -185,14 +185,15 @@ namespace PacketAdventure.Game
                 k.At(new Vector3(p.x, 0, p.y)); k.Cyl(metal, Vector3.zero, 0.09f, 4.2f, 0.06f, 12); k.Cyl(dark, Vector3.zero, 0.22f, 0.4f, 0.16f, 14); k.Ball(Art.Glow(Color.Lerp(c, Color.white, 0.5f), 3), new Vector3(0, 4.4f, 0), 0.24f, 1, 16); k.Ring(metal, new Vector3(0, 4.4f, 0), 0.3f, 0.03f, 20);
                 var g = new GameObject("街灯"); g.transform.SetParent(root, false); g.transform.localPosition = new Vector3(p.x, 4.4f, p.y);
                 var l = g.AddComponent<Light>(); l.type = LightType.Point; l.color = Color.Lerp(c, Color.white, 0.55f); l.range = 24; l.intensity = 26;
-                Wall(root, new Vector3(p.x, 1.5f, p.y), new Vector3(0.4f, 3, 0.4f));
+                Wall(root, new Vector3(p.x, 1.5f, p.y), new Vector3(0.4f, 3, 0.4f)); WorldLabel.Block(root, new Vector3(p.x, 2.4f, p.y), new Vector3(0.6f, 4.8f, 0.6f));
             }
             k.Build(root, "地形");
             var fc = root.gameObject.AddComponent<BoxCollider>(); fc.center = new Vector3(0, -1, 0); fc.size = new Vector3(H * 2, 2, H * 2);
 
             // 中央に浮かぶ地区の名前
-            var sign = new GameObject("看板").transform; sign.SetParent(root, false); sign.localPosition = new Vector3(0, 12.5f, 0); sign.gameObject.AddComponent<Billboard>();
+            var sign = new GameObject("看板").transform; sign.SetParent(root, false); sign.localPosition = new Vector3(0, 12.5f, 0); 
             Art.Text(sign, a.Name, Vector3.zero, 2.3f, Color.Lerp(c, Color.white, 0.35f)); Art.Text(sign, a.Theme, new Vector3(0, -1.75f, 0), 0.85f, Color.Lerp(c, Color.white, 0.7f));
+            var name = sign.gameObject.AddComponent<WorldLabel>(); name.Near = 26; name.Far = 130; name.Priority = 1;
             for (var i = 0; i < 2; i++) k.Ring(Art.Holo(c, 0.4f - i * 0.15f), new Vector3(0, i * 0.5f, 0), 4.6f + i * 0.9f, 0.05f, 72);
             var halo = k.Build(root, "光の輪", false); halo.transform.localPosition = new Vector3(0, 9.0f, 0); halo.AddComponent<Spin>().Bob = 0.3f;
         }
@@ -213,7 +214,8 @@ namespace PacketAdventure.Game
                 k.Box(Art.Lit(Art.Hex(0x232A45), 0, 0.6f, 0.4f), new Vector3(s * 4.3f, 2.6f, 0), new Vector3(1, 5.2f, 1.2f), 0.14f); k.Box(Art.Glow(Color.Lerp(x, y, 0.5f), 2.4f), new Vector3(s * 3.77f, 2.6f, 0), new Vector3(0.05f, 4.4f, 0.12f), 0.01f);
                 Wall(root, new Vector3(s * 4.9f, 5, 0), new Vector3(1, 14, len + 1));
             }
-            k.Box(Art.Lit(Art.Hex(0x232A45), 0, 0.6f, 0.4f), new Vector3(0, 5.5f, 0), new Vector3(9.8f, 0.9f, 1.3f), 0.14f);
+            k.Box(Art.Lit(Art.Hex(0x10162C), 0, 0.4f, 0.2f), new Vector3(0, 6.1f, 0), new Vector3(9.9f, 2.2f, 1.4f), 0.1f);
+            foreach (var e in new[] { 5.05f, 7.15f }) k.Box(Art.Glow(Color.Lerp(x, y, 0.5f), 1.6f), new Vector3(0, e, 0), new Vector3(9.6f, 0.05f, 1.46f), 0.01f);
             for (var z = -8; z <= 8; z += 4) k.Box(Art.Lit(Color.Lerp(x, y, (z + 8) / 16f), 0.5f), new Vector3(0, 0.012f, z), new Vector3(1.6f, 0.02f, 0.16f), 0.004f);
             k.Build(root, "橋");
             var fc = root.gameObject.AddComponent<BoxCollider>(); fc.center = new Vector3(0, -0.3f, 0); fc.size = new Vector3(9, 0.6f, len + 0.5f);
@@ -221,7 +223,15 @@ namespace PacketAdventure.Game
             for (var i = 0; i < 7; i++) k.Box(Art.Holo(Art.Hex(0xFF5B5B), 0.35f), new Vector3(0, 0.6f + i * 0.72f, 0), new Vector3(7.6f, 0.1f, 0.06f), 0);
             k.Box(Art.Holo(Art.Hex(0xFF5B5B), 0.1f), new Vector3(0, 2.6f, 0), new Vector3(7.6f, 5, 0.03f), 0);
             g.Barrier = k.Build(root, "ゲート", false); var bc = g.Barrier.AddComponent<BoxCollider>(); bc.center = new Vector3(0, 5, 0); bc.size = new Vector3(8, 14, 0.5f);
-            g.Sign = Art.Text(root, "", new Vector3(0, 6.7f, 0), 0.72f, Color.white); g.Sign.gameObject.AddComponent<Billboard>();
+            g.Barrier.layer = 9; // 見えない高さまである壁なので、文字は遮らない（見える部分だけ下で遮る）
+            WorldLabel.Block(g.Barrier.transform, new Vector3(0, 2.6f, 0), new Vector3(7.6f, 5.2f, 0.1f));
+            WorldLabel.Block(root, new Vector3(0, 6.1f, 0), new Vector3(9.9f, 2.2f, 1.4f)); foreach (var s in new[] { -4.3f, 4.3f }) WorldLabel.Block(root, new Vector3(s, 2.6f, 0), new Vector3(1, 5.2f, 1.2f));
+            // 梁を兼ねた看板。両面に同じ文字を、板に収まる大きさで書く
+            g.Signs = new[] { 0f, 180f }.Select(turn =>
+            {
+                var t = Art.Text(root, "", Quaternion.Euler(0, turn, 0) * new Vector3(0, 6.1f, -0.77f), 0.72f, Color.white); t.transform.localRotation = Quaternion.Euler(0, turn, 0);
+                t.rectTransform.sizeDelta = new Vector2(9.2f, 1.9f); t.enableAutoSizing = true; t.fontSizeMin = 3; t.fontSizeMax = 7.2f; return t;
+            }).ToArray();
             Gates.Add(g);
         }
 
@@ -240,7 +250,7 @@ namespace PacketAdventure.Game
                 float w = R(9, 17), h = R(28, 60) + Mathf.Max(0, p.magnitude - 150) * 0.28f, top = h - 34;
                 k.At(new Vector3(p.x, 0, p.y));
                 var f = Art.Facade(rnd.Next(6));
-                k.Box(f, new Vector3(0, top - h / 2, 0), new Vector3(w, h, w * R(0.7f, 1.2f)), 0.2f);
+                k.Box(f, new Vector3(0, top - h / 2, 0), new Vector3(w, h, w * R(0.7f, 1.2f)), 0.2f); WorldLabel.Block(transform, new Vector3(p.x, top - h / 2, p.y), new Vector3(w, h, w));
                 if (rnd.Next(3) > 0) { var h2 = R(6, 18); k.Box(f, new Vector3(0, top + h2 / 2, 0), new Vector3(w * 0.62f, h2, w * 0.6f), 0.2f); top += h2; }
                 k.Box(Art.Glow(Art.Hex(City.Areas[rnd.Next(8)].Color), 2), new Vector3(0, top + 0.1f, 0), new Vector3(w * 0.64f, 0.25f, w * 0.62f), 0.05f);
                 if (rnd.Next(3) == 0) { k.Cyl(Art.Lit(Art.Hex(0x4A5583)), new Vector3(0, top, 0), 0.3f, 9, 0.06f, 8); k.Ball(Art.Glow(Art.Hex(0xFF4D5E), 3), new Vector3(0, top + 9.2f, 0), 0.4f, 1, 10); }

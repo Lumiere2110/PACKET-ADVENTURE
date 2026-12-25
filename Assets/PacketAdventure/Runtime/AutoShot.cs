@@ -51,6 +51,13 @@ namespace PacketAdventure.Game
             var rin = G.City.People["rin"].transform.position; G.Player.Teleport(rin + new Vector3(-0.4f, 0.1f, 1.8f)); G.Cam.Yaw = 0; G.Cam.Pitch = 14; G.Cam.Snap(); yield return new WaitForSecondsRealtime(1);
             var gap = Vector3.Distance(G.Camera.transform.position, G.Player.transform.position); Check(gap > 6, "住民の前に立ってもカメラが寄らない " + gap.ToString("0.0")); yield return Shot("blocked");
             G.Use(G.City.People["rin"]); yield return Shot("talk-turn", 1.6f); G.Ui.CloseModal();
+            // ゲートの看板が梁や奥の文字に重ならない（閉鎖中・両側・近い・遠い）
+            foreach (var gate in G.City.Gates.Where(x => x.A == "plaza" || x.B == "plaza"))
+            {
+                var home = CityBuilder.Center("plaza"); var to = gate.transform.position - home; to.y = 0; var yaw = Quaternion.LookRotation(to).eulerAngles.y;
+                G.Player.Teleport(gate.transform.position - to.normalized * 5 + Vector3.up * 0.2f); G.Cam.Yaw = yaw; G.Cam.Pitch = 4; G.Cam.Snap(); yield return Shot("gate-" + gate.A + "-" + gate.B, 1);
+            }
+            G.Player.Teleport(CityBuilder.Center("plaza") + new Vector3(3, 0.2f, 14)); G.Cam.Yaw = 0; G.Cam.Pitch = 8; G.Cam.Snap(); yield return Shot("gate-far", 1);
             var m1 = Content.Missions.Find("m1"); G.Accept(m1);
             G.Scan(); yield return Shot("scan", 1.2f); Check(G.Progress.step == 1, "スキャンの目標が進む");
             Near("pc-a"); yield return new WaitForSecondsRealtime(0.6f); Check(G.Near != null && G.Near.Id == "pc-a", "近づくと調べられる：" + G.Near?.Id); yield return Shot("near");

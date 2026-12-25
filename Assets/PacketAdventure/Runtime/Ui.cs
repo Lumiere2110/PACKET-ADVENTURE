@@ -114,6 +114,32 @@ namespace PacketAdventure.Game
 
         // ───────── 目印と名札 ─────────
         private int tagCount;
+        private readonly List<Rect> used = new List<Rect>();   // 画面の座標で、もう何かが出ている場所
+
+        private static bool Shown(VisualElement e) { for (var x = e; x != null; x = x.parent) if (x.resolvedStyle.display == DisplayStyle.None) return false; return e.worldBound.width > 1; }
+        /// <summary>空間の文字を出してはいけない場所（0〜1、左下が原点）。</summary>
+        public void Reserve(List<Rect> list)
+        {
+            float w = root.resolvedStyle.width, h = root.resolvedStyle.height; if (!(w > 1)) return;
+            if (game.Mode == Mode.Title) { list.Add(new Rect(0, 0, 0.47f, 1)); return; }
+            void Add(VisualElement e) { if (!Shown(e)) return; var b = e.worldBound; list.Add(new Rect(b.x / w, 1 - b.yMax / h, b.width / w, b.height / h)); }
+            Add(missionCard); Add(chips); Add(prompt); Add(observe); Add(marker); if (bannerTime > 0) { Add(bannerName); Add(bannerAbout); }
+            foreach (var t in toasts.Children()) Add(t);
+            for (var i = 0; i < tagCount; i++) Add(tagPool[i]);
+        }
+
+        /// <summary>置いたものが他の表示に重なるなら上へずらす。だめなら false。</summary>
+        private bool Settle(VisualElement e, int tries)
+        {
+            float w = e.resolvedStyle.width, h = e.resolvedStyle.height; if (!(w > 1)) return true;
+            var r = new Rect(e.style.left.value.value - w / 2, e.style.top.value.value - h, w, h);
+            for (var i = 0; i <= tries; i++)
+            {
+                var hit = used.FindIndex(u => u.Overlaps(r)); if (hit < 0) { used.Add(r); e.style.top = r.yMax; return true; }
+                r.y = used[hit].y - h - 3; if (r.y < 4) return false;
+            }
+            return false;
+        }
         private bool Place(VisualElement e, Vector3 world, bool clamp)
         {
             var cam = game.Camera;
@@ -130,16 +156,17 @@ namespace PacketAdventure.Game
             if (tagCount >= tagPool.Count) { var n = Text(tags, "", "tag"); n.pickingMode = PickingMode.Ignore; tagPool.Add(n); }
             var l = tagPool[tagCount];
             if (!Place(l, at, false)) return;
-            Show(l, true); l.text = text; l.style.color = c; tagCount++;
+            Show(l, true); l.text = text; l.style.color = c; if (Settle(l, 4)) tagCount++;
         }
 
         private void DrawTags()
         {
-            tagCount = 0;
+            tagCount = 0; used.Clear(); if (game.Mode == Mode.City) foreach (var e in new VisualElement[] { missionCard, chips, observe, prompt }) if (Shown(e)) used.Add(e.worldBound);
+            DrawMarker();
             var obs = game.Obs; var p = game.Progress;
             if (game.Mode == Mode.City && !ModalOpen)
             {
-                foreach (var i in game.Scanned)
+                foreach (var i in game.Scanned.Where(x => x != null).OrderBy(x => (x.transform.position - game.Player.transform.position).sqrMagnitude))
                 {
                     if (i == null || !i.gameObject.activeSelf) continue;
                     var text = i.Label;
@@ -159,10 +186,13 @@ namespace PacketAdventure.Game
             if (obs.Paused || obs.SpeedIndex == 0 || game.PacketCam || game.Mode == Mode.Bench)
                 foreach (var t in obs.Net.InFlight.Take(14)) { var at = obs.PositionOf(t); if (at.HasValue) Tag(at.Value + Vector3.up * 1.5f * obs.Scale, t.Frame.Summary, Art.Protocol(t.Frame.Protocol)); }
             for (var i = tagCount; i < tagPool.Count; i++) Show(tagPool[i], false);
+        }
 
+        private void DrawMarker()
+        {
             // 行き先の目印
             Vector3? goal = null; var label = "";
-            if (game.Mode == Mode.City && !ModalOpen && !(game.PacketCam && obs.Active))
+            if (game.Mode == Mode.City && !ModalOpen && !(game.PacketCam && game.Obs.Active))
             {
                 if (game.Missions.Current != null)
                 {
@@ -176,7 +206,12 @@ namespace PacketAdventure.Game
                 }
             }
             Show(marker, goal.HasValue);
-            if (goal.HasValue) { marker.text = label + "　" + Vector3.Distance(goal.Value, game.Player.transform.position).ToString("0") + "m"; Place(marker, goal.Value, true); }
+            if (goal.HasValue) { marker.text = label + "　" + Vector3.Distance(goal.Value, game.Player.transform.position).ToString("0") + "m"; Place(marker, goal.Value, true);
+                // 目印は消さない。左上のミッション表示などに重なるときは、その下か横へずらす
+                float w = marker.resolvedStyle.width, h = marker.resolvedStyle.height, x = marker.style.left.value.value, y = marker.style.top.value.value;
+                if (w > 1) foreach (var u in used) if (u.Overlaps(new Rect(x - w / 2, y - h, w, h))) { if (u.y > root.resolvedStyle.height / 2) y = u.y - 6; else y = u.yMax + h + 6; }
+                marker.style.top = y; if (w > 1) used.Add(new Rect(x - w / 2, y - h, w, h));
+            }
         }
 
         // ───────── 通信の観察パネル ─────────
