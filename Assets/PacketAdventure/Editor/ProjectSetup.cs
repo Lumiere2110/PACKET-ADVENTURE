@@ -125,7 +125,7 @@ namespace PacketAdventure.EditorTools
 
         private static void Player()
         {
-            PlayerSettings.productName = "PACKET ADVENTURE"; PlayerSettings.companyName = "Lumiere"; PlayerSettings.bundleVersion = "1.0.0";
+            PlayerSettings.productName = "PACKET ADVENTURE"; PlayerSettings.companyName = "Lumiere"; PlayerSettings.bundleVersion = "1.0.1";
             PlayerSettings.colorSpace = ColorSpace.Linear;
             PlayerSettings.defaultScreenWidth = 1600; PlayerSettings.defaultScreenHeight = 900; PlayerSettings.defaultIsNativeResolution = true;
             PlayerSettings.fullScreenMode = FullScreenMode.FullScreenWindow; PlayerSettings.resizableWindow = true; PlayerSettings.runInBackground = false;
@@ -159,6 +159,8 @@ namespace PacketAdventure.EditorTools
         public static void BuildWebGL()
         {
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip; PlayerSettings.WebGL.decompressionFallback = true; PlayerSettings.WebGL.template = "PROJECT:PacketAdventure";
+            PlayerSettings.WebGL.nameFilesAsHashes = true; // 更新したとき、ブラウザに残った古いファイルと混ざらないように
+            if (Directory.Exists("Builds/WebGL")) Directory.Delete("Builds/WebGL", true);
             Build(BuildTarget.WebGL, "Builds/WebGL");
         }
     }

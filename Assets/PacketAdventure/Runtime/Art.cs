@@ -304,17 +304,18 @@ namespace PacketAdventure.Game
         }
     }
 
-    /// <summary>カメラと主人公の間に入った葉を隠す。</summary>
+    /// <summary>カメラと主人公の間に入った葉や住民を隠す。</summary>
     public sealed class HideNear : MonoBehaviour
     {
-        public static Transform Player; private Renderer r;
-        private void Start() => r = GetComponent<Renderer>();
+        public static Transform Player; public float Room = 3.2f, Height; private Renderer[] all;
+        private void Start() => all = GetComponentsInChildren<Renderer>();
         private void LateUpdate()
         {
             var cam = Camera.main; if (cam == null || Player == null) return;
-            Vector3 a = cam.transform.position, v = Player.position + Vector3.up - a, p = transform.position - a;
+            Vector3 a = cam.transform.position, v = Player.position + Vector3.up - a, p = transform.position + Vector3.up * Height - a;
             var t = v.sqrMagnitude > 900 ? 0 : Mathf.Clamp01(Vector3.Dot(p, v) / Mathf.Max(0.01f, v.sqrMagnitude));
-            r.enabled = (p - v * t).sqrMagnitude > (t < 0.9f ? 3.2f : 0.5f);
+            var show = (p - v * t).sqrMagnitude > (t < 0.9f ? Room : 0.5f);
+            foreach (var r in all) if (r != null && r.enabled != show) r.enabled = show;
         }
     }
 

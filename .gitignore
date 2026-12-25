@@ -19,6 +19,8 @@
 *.pdb.meta
 *.mdb.meta
 crashlytics-build.properties
+# WebGL ビルドの中間ファイル
+/Data/
 # dotnet test
 Tests.DotNet/bin/
 Tests.DotNet/obj/

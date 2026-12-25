@@ -158,7 +158,19 @@ namespace PacketAdventure.Game
             Bench.Show(true); Ui.ShowBench();
         }
 
-        public void Lock(bool on) { wantLock = on; Cursor.lockState = on ? CursorLockMode.Locked : CursorLockMode.None; Cursor.visible = !on; }
+        private float lockedFor;
+#if UNITY_WEBGL && !UNITY_EDITOR
+        [System.Runtime.InteropServices.DllImport("__Internal")] private static extern int PA_IsPointerLocked();
+        public static bool MouseLocked => PA_IsPointerLocked() == 1;
+#else
+        public static bool MouseLocked => Cursor.lockState == CursorLockMode.Locked;
+#endif
+        public void Lock(bool on)
+        {
+            wantLock = on;
+            if (on && !MouseLocked) Cursor.lockState = CursorLockMode.None; // ブラウザで外れたあとは、いったん戻さないと固定し直されない
+            Cursor.lockState = on ? CursorLockMode.Locked : CursorLockMode.None; Cursor.visible = !on;
+        }
 
         public void Save()
         {
@@ -258,6 +270,8 @@ namespace PacketAdventure.Game
             var n = Npcs.All.First(x => x.Id == id);
             var t = City.People[id].transform; var d = Player.transform.position - t.position; d.y = 0;
             if (id != "atlas") t.rotation = Quaternion.LookRotation(d);
+            var toward = Quaternion.LookRotation(-d).eulerAngles.y; var side = Mathf.DeltaAngle(toward, Cam.Yaw) < 0 ? -50 : 50;
+            Cam.Frozen = true; Cam.Turn = toward + side;
             Sfx.Play("open");
             Ui.Talk(n);
         }
@@ -276,8 +290,13 @@ namespace PacketAdventure.Game
             if (kb != null && !typing) ObservationKeys(kb);
             if (Mode == Mode.Bench) { Bench.Tick(typing); if (kb != null && kb.escapeKey.wasPressedThisFrame) { if (Ui.ModalOpen) Ui.CloseModal(); else Ui.OpenMenu("設定"); } return; }
 
+            // ブラウザは Esc をマウスの解放に使い、ゲームにはキーが届かない。しばらく固定されていたマウスが外れたら Esc とみなす
+            var locked = MouseLocked;
+            if (Application.platform == RuntimePlatform.WebGLPlayer && wantLock && !locked && lockedFor > 0.3f && !Ui.ModalOpen) Ui.OpenMenu("設定");
+            lockedFor = locked ? lockedFor + Time.unscaledDeltaTime : 0;
+
             // カーソル：操作画面を開いている間だけ出す
-            if (wantLock && !Ui.ModalOpen && Cursor.lockState != CursorLockMode.Locked && mouse != null && mouse.leftButton.wasPressedThisFrame) Lock(true);
+            if (wantLock && !Ui.ModalOpen && !MouseLocked && mouse != null && mouse.leftButton.wasPressedThisFrame) Lock(true);
             Player.Frozen = Ui.ModalOpen; Cam.Frozen = Ui.ModalOpen;
             Obs.Chase = PacketCam;
             var lead = PacketCam && Obs.Active ? Obs.Leading : null;
@@ -372,6 +391,7 @@ namespace PacketAdventure.Game
 
         private void OnApplicationFocus(bool on) { if (on && Mode == Mode.City && wantLock && !Ui.ModalOpen) Lock(true); }
         private void OnApplicationQuit() => Save();
+        private void OnApplicationPause(bool paused) { if (paused && Missions != null) Save(); }
         /// <summary>操作画面の開閉に合わせてカーソルを切り替える。</summary>
         public void ModalChanged(bool open) { if (Mode == Mode.City) Lock(!open); }
     }

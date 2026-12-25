@@ -15,10 +15,11 @@ html,body{margin:0;height:100%;background:#0b1024;color:#e8f0ff;font-family:syst
 </head>
 <body>
 <canvas id="c" tabindex="-1"></canvas>
-<div id="load"><h1>PACKET ADVENTURE</h1><div id="track"><div id="fill"></div></div><div id="msg">読み込み中…</div></div>
+<div id="load"><h1>PACKET ADVENTURE</h1><div id="track"><div id="fill"></div></div><div id="msg">読み込み中…（約20MB）</div><div id="pc" hidden>このゲームにはキーボードとマウスが必要です。PCのブラウザで開いてください。</div></div>
 <script>
 // ポインターロックの失敗（Esc 直後の再要求など）は遊びに影響しないので、記録だけして止めない
 (function(){var o=Element.prototype.requestPointerLock;if(!o)return;Element.prototype.requestPointerLock=function(){var r=o.apply(this,arguments);if(r&&r.catch)r.catch(function(e){console.warn("pointer lock: "+e)});return r}})();
+if(!matchMedia("(any-pointer:fine)").matches)document.getElementById("pc").hidden=false;
 var s=document.createElement("script");
 s.src="Build/{{{ LOADER_FILENAME }}}";
 s.onload=function(){

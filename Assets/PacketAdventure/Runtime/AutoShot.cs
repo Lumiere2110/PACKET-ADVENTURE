@@ -47,6 +47,10 @@ namespace PacketAdventure.Game
             Check((G.Player.transform.position - from).magnitude > 2 && Mathf.Abs(G.Player.transform.position.y) < 0.3f, "歩いて移動できる " + (G.Player.transform.position - from));
             G.Use(G.City.People["rin"]); G.Cam.Distance = 3.6f; yield return Shot("talk", 1); G.Cam.Distance = 7.5f;
             G.Ui.CloseModal();
+            // 住民がカメラとの間に入っても、寄りすぎない
+            var rin = G.City.People["rin"].transform.position; G.Player.Teleport(rin + new Vector3(-0.4f, 0.1f, 1.8f)); G.Cam.Yaw = 0; G.Cam.Pitch = 14; G.Cam.Snap(); yield return new WaitForSecondsRealtime(1);
+            var gap = Vector3.Distance(G.Camera.transform.position, G.Player.transform.position); Check(gap > 6, "住民の前に立ってもカメラが寄らない " + gap.ToString("0.0")); yield return Shot("blocked");
+            G.Use(G.City.People["rin"]); yield return Shot("talk-turn", 1.6f); G.Ui.CloseModal();
             var m1 = Content.Missions.Find("m1"); G.Accept(m1);
             G.Scan(); yield return Shot("scan", 1.2f); Check(G.Progress.step == 1, "スキャンの目標が進む");
             Near("pc-a"); yield return new WaitForSecondsRealtime(0.6f); Check(G.Near != null && G.Near.Id == "pc-a", "近づくと調べられる：" + G.Near?.Id); yield return Shot("near");

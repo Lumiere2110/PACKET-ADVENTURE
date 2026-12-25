@@ -37,7 +37,13 @@ namespace PacketAdventure.Game
             {
                 var g = NpcModel.Build(n.Id, Art.Hex(n.Color), transform);
                 g.transform.position = Center(n.Area) + new Vector3(n.X, 0, n.Z);
-                if (n.Id != "atlas") { g.transform.rotation = Quaternion.Euler(0, 180, 0); g.AddComponent<FacePlayer>(); }
+                if (n.Id != "atlas")
+                {
+                    g.transform.rotation = Quaternion.Euler(0, 180, 0); g.AddComponent<FacePlayer>();
+                    // カメラは住民にぶつからず、間に入った住民は隠す
+                    foreach (var t in g.GetComponentsInChildren<Transform>()) t.gameObject.layer = 2;
+                    var hide = g.AddComponent<HideNear>(); hide.Room = 1.3f; hide.Height = 1.3f;
+                }
                 People[n.Id] = Mark(g, Target.Npc, n.Id, n.Name, 3.2f, n.Id == "atlas" ? 3.4f : 2.4f);
             }
             foreach (var f in Fragments.All)

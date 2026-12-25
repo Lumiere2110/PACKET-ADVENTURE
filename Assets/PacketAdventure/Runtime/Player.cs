@@ -63,6 +63,7 @@ namespace PacketAdventure.Game
         public Transform Target;
         public float Yaw, Pitch = 16, Distance = 7.5f, Sensitivity = 1;
         public bool Frozen, Follow;
+        public float? Turn;           // 会話のとき、2人が並んで見える向き
         public Vector3? Focus;        // 追いかける相手（パケット・タイトル画面など）
         private Vector3 pivot; private float dist = 7.5f, blend;
 
@@ -71,7 +72,7 @@ namespace PacketAdventure.Game
             var mouse = Mouse.current; var kb = Keyboard.current;
             if (!Frozen)
             {
-                if (mouse != null && (Cursor.lockState == CursorLockMode.Locked || mouse.rightButton.isPressed))
+                if (mouse != null && (GameManager.MouseLocked || mouse.rightButton.isPressed))
                 {
                     var d = mouse.delta.ReadValue();
                     Yaw += d.x * 0.11f * Sensitivity; Pitch -= d.y * 0.09f * Sensitivity;
@@ -82,6 +83,11 @@ namespace PacketAdventure.Game
                     Yaw += ((kb.rightArrowKey.isPressed ? 1 : 0) - (kb.leftArrowKey.isPressed ? 1 : 0)) * 110 * Time.deltaTime;
                     Pitch -= ((kb.upArrowKey.isPressed ? 1 : 0) - (kb.downArrowKey.isPressed ? 1 : 0)) * 70 * Time.deltaTime;
                 }
+            }
+            if (Turn.HasValue)
+            {
+                if (!Frozen || Mathf.Abs(Mathf.DeltaAngle(Yaw, Turn.Value)) < 0.5f) Turn = null;
+                else Yaw = Mathf.LerpAngle(Yaw, Turn.Value, 1 - Mathf.Exp(-6 * Time.deltaTime));
             }
             Pitch = Mathf.Clamp(Pitch, -18, 72);
             blend = Mathf.MoveTowards(blend, Focus.HasValue ? 1 : 0, Time.deltaTime * 2.5f);

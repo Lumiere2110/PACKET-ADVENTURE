@@ -8,7 +8,8 @@
 
 ## 遊び方
 
-[Releases](https://github.com/Lumiere2110/PACKET-ADVENTURE/releases) の `PACKET-ADVENTURE-Windows.zip` を展開し、`PacketAdventure.exe` を起動します。自分でビルドする方法は下の「開発」にあります。
+- **ブラウザ**：<https://lumiere2110.github.io/PACKET-ADVENTURE/>（PC用。読み込みは約20MB、進み具合はそのブラウザに保存）
+- **Windows**：[Releases](https://github.com/Lumiere2110/PACKET-ADVENTURE/releases/latest) の `PACKET-ADVENTURE-Windows.zip` を展開し、`PacketAdventure.exe` を起動します。自分でビルドする方法は下の「開発」にあります。
 
 | 操作 | キー |
 |---|---|
@@ -65,6 +66,8 @@ dotnet test Tests.DotNet
 ```powershell
 .\Builds\Windows\PacketAdventure.exe -pa-autoshot "$PWD\Logs\shots"
 ```
+
+ブラウザ版は `ProjectSetup.BuildWebGL`（`-buildTarget WebGL`）でビルドし、`tools/publish-web.sh` で `gh-pages` ブランチへ出します。
 
 ## ライセンス表記
 
