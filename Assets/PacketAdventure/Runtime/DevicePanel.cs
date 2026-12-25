@@ -17,6 +17,7 @@ namespace PacketAdventure.Game
         private string pickFor = "";           // 「接続する」で相手を選んでいるポート
         private static readonly Dictionary<string, string> lastKind = new Dictionary<string, string>(), lastTarget = new Dictionary<string, string>();
         private static int lastCount = 10;
+        public static void Remember(string id, string kind, string target) { lastKind[id] = kind; lastTarget[id] = target; }
         public static void ResetMemory() { lastKind.Clear(); lastTarget.Clear(); lastCount = 10; }
 
         private NetworkSystem Net => game.Net;
@@ -93,7 +94,8 @@ namespace PacketAdventure.Game
             if (kind != "DHCP")
             {
                 input = Field(body, kind == "HTTP" ? "URL" : kind == "DNS" ? "調べる名前" : "宛先（IPアドレスか名前）", target, "wide");
-                input.RegisterValueChangedCallback(e => lastTarget[key] = e.newValue);
+                var where = Text(body, Where(target), "small accent");
+                input.RegisterValueChangedCallback(e => { lastTarget[key] = e.newValue; where.text = Where(e.newValue); });
                 input.RegisterCallback<KeyDownEvent>(e => { if (e.keyCode == UnityEngine.KeyCode.Return || e.keyCode == UnityEngine.KeyCode.KeypadEnter) { e.StopPropagation(); Go(); } }, TrickleDown.TrickleDown);
             }
             if (kind == "TCP" || kind == "UDP")
@@ -101,7 +103,7 @@ namespace PacketAdventure.Game
                 if (!bench && game.Progress.comm < 3 && lastCount > 20) lastCount = 20;
                 var r = Box(body, "field"); Text(r, "送る個数");
                 foreach (var n in new[] { 5, 10, 20, 50 }) { var b = Btn(r, n + "個", () => { lastCount = n; Draw(); }, "mini" + (lastCount == n ? " on" : "")); if (n == 50 && !bench && game.Progress.comm < 3) b.SetEnabled(false); }
-                if (!bench && game.Progress.comm < 3) Text(body, "50個はロボットの「通信性能」Lv3で解放", "tiny dim");
+                if (!bench && game.Progress.comm < 3) Text(body, "50個は、ロボットの「通信性能」をレベル3にすると送れる", "tiny dim");
             }
             void Go()
             {
@@ -114,12 +116,21 @@ namespace PacketAdventure.Game
                 game.Run(kind, id, t, count);
                 if (bench) Draw();
             }
-            var go = Box(body, "row gap"); Btn(go, "実行", Go, "primary"); Text(go, bench ? "結果は画面下に出る" : "画面が閉じ、パケットが街を走り出す", "dim small");
+            var go = Box(body, "row gap"); Btn(go, "実行", Go, "primary"); Text(go, bench ? "結果は画面下に出る" : "押すと画面が閉じ、パケットが宛先へ動き出す", "dim small");
 
             if (kind == "DHCP") return;
             Text(body, "アドレス帳（押すと宛先に入る）", "h2");
             var book = Box(body, "wrap");
             foreach (var (label, value) in Addresses(kind)) Btn(book, label, () => { lastTarget[key] = value; Draw(); }, "mini");
+        }
+
+        /// <summary>入力した宛先が、どの機器で、どこにあるか。</summary>
+        private string Where(string target)
+        {
+            if (string.IsNullOrWhiteSpace(target)) return "宛先の機器：未入力";
+            var d = Destination.Find(Net.Spec, target, !bench); if (d == null) return "宛先の機器：該当する機器が見つからない";
+            var place = bench ? "" : Destination.Place(d);
+            return "宛先の機器：" + d.name + (place == "" ? "" : "（" + place + "）");
         }
 
         private IEnumerable<(string, string)> Addresses(string kind)
@@ -148,7 +159,7 @@ namespace PacketAdventure.Game
             {
                 case "ping": return "相手に届くか、往復にどれだけかかるかを確かめる。";
                 case "TCP": return "接続を確立し、確認応答を受けながらデータを送る。失われた分は再送する。";
-                case "UDP": return "確認をせず、データを送りっぱなしにする。";
+                case "UDP": return "届いたかを確かめずにデータを送る。失われた分は送り直さない。";
                 case "HTTP": return "Webページを要求する。http:// は暗号化なし、https:// は暗号化あり。";
                 case "DNS": return "名前をIPアドレスに変換してもらう。";
                 case "traceroute": return "TTLを1ずつ増やしながら送り、通過するルーターを順に調べる。";
@@ -170,7 +181,7 @@ namespace PacketAdventure.Game
             }
             if (D.IsHost) Text(body, "ゲートウェイ " + (D.gateway == "" ? "なし" : D.gateway) + "　／　DNS " + (D.dns == "" ? "なし" : D.dns), "gap small");
             Text(body, "受信 " + Node.FramesIn + "　送信 " + Node.FramesOut + "　破棄 " + Node.FramesDropped + "（フレーム）", "dim small gap");
-            if (D.kind == DeviceKind.Attacker && !bench) { Text(body, "この端末は操作を拒否している。外から様子をうかがうことしかできない。", "bad gap"); return; }
+            if (D.kind == DeviceKind.Attacker && !bench) { Text(body, "この端末は操作できない。状態を見ることだけができる。", "bad gap"); return; }
             var r = Box(body, "row gap");
             if (bench || D.kind != DeviceKind.Internet) Toggle(r, "電源：入", "電源：切", D.power, v => { D.power = v; Apply(v ? "電源を入れた" : "電源を切った"); });
         }
@@ -270,7 +281,7 @@ namespace PacketAdventure.Game
         private void RouterConfig()
         {
             Text(body, "インターフェースのIPアドレス", "h2");
-            Text(body, "1つの差し込み口が、1つのネットワークの出入り口になる。", "dim small");
+            Text(body, "1つのインターフェースが、1つのネットワークにつながる。「長さ」はプレフィックス長（/24 なら 24）。", "dim small");
             var t = bench
                 ? Table(body, ("名前", 10), ("相手", 21), ("IPアドレス", 37), ("長さ", 14), ("", 18))
                 : Table(body, ("名前", 12), ("つながる相手", 28), ("IPアドレス", 28), ("長さ", 14), ("", 18));
@@ -340,7 +351,7 @@ namespace PacketAdventure.Game
             Text(body, "ルールを追加（一番上に入る）", "h2");
             var draft = ruleDraft; TextField src = null, dst = null, port = null;
             var a = Box(body, "field"); Text(a, "動作"); Toggle(a, "許可", "拒否", draft.allow, v => { Keep(); draft.allow = v; Draw(); });
-            src = Field(body, "送信元（any か 住所/長さ）", draft.src); dst = Field(body, "宛先", draft.dst);
+            src = Field(body, "送信元（例：192.168.0.0/16）", draft.src); dst = Field(body, "宛先", draft.dst);
             var pr = Box(body, "field"); Text(pr, "種類"); foreach (var x in new[] { "any", "tcp", "udp", "icmp" }) Btn(pr, x, () => { Keep(); draft.proto = x; Draw(); }, "mini" + (draft.proto == x ? " on" : ""));
             port = Field(body, "宛先ポート（0 = すべて）", draft.port.ToString(), "short");
             void Keep() { draft.src = src.value; draft.dst = dst.value; if (int.TryParse(port.value.Trim(), out var v)) draft.port = v; }
@@ -358,7 +369,7 @@ namespace PacketAdventure.Game
 
         private void FwLog()
         {
-            if (Node.FwLogs.Count == 0) { Text(body, "まだ記録が無い。通信がこの門を通ると、ここに残る。", "dim"); return; }
+            if (Node.FwLogs.Count == 0) { Text(body, "まだ記録が無い。このファイアウォールを通る通信が、ここに記録される。", "dim"); return; }
             Text(body, "新しい順。許可した通信の返事は記録しない。", "dim small");
             var t = Table(body, ("時刻", 13), ("送信元", 25), ("宛先", 25), ("種類", 19), ("判定", 18));
             foreach (var l in Enumerable.Reverse(Node.FwLogs).Take(40))

@@ -58,13 +58,15 @@ namespace PacketAdventure.Game
                 return;
             }
             Text(r, x.Kind + "・" + x.Level + "　依頼主 " + x.Giver, "dim small"); Text(r, x.Title, "h1");
-            foreach (var line in x.Intro) Text(r, line, "small gap");
-            Text(r, "目標", "h2");
+            Text(r, "目的", "h2"); Text(r, x.Goal);
+            Text(r, "依頼の内容", "h2"); foreach (var line in x.Intro) Text(r, line, "small gap");
+            Text(r, "やること", "h2");
             for (var i = 0; i < x.Steps.Length; i++)
             {
                 if (i > p.step) { Text(r, (i + 1) + ". ―", "dim"); continue; }
                 var b = Box(r, "box" + (i == p.step ? " on" : "")); Text(b, (i + 1) + ". " + x.Steps[i].Text + (i < p.step ? "（達成）" : ""), i < p.step ? "dim" : "");
-                if (i == p.step && x.Steps[i].Hint != "") Text(b, "ヒント：" + x.Steps[i].Hint, "small gold gap");
+                if (i == p.step && x.Steps[i].Why != "") Text(b, "目的：" + x.Steps[i].Why, "small gap");
+                if (i == p.step && x.Steps[i].Hint != "") Text(b, "手順：" + x.Steps[i].Hint, "small gold gap");
             }
             var f = Box(r, "row gap");
             if (ms.Current?.Quiz != null) Btn(f, "答える (Q)", () => OpenQuiz(ms.Current.Quiz(ms.Context)), "primary");
@@ -82,7 +84,7 @@ namespace PacketAdventure.Game
             {
                 var b = Btn(l, CommName(c.Kind) + (c.Ok ? "　成功" : c.Status == CommStatus.Running ? "　通信中" : "　失敗") + "\n" + c.FromName + " → " + c.Target, () => { pickedComm = c.Id.ToString(); DrawMenu(); }, "left" + (c == sel ? " on" : "")); b.style.fontSize = 14;
             }
-            Text(r, CommName(sel.Kind) + "：" + sel.FromName + " → " + sel.Target, "big"); Text(r, sel.Result, sel.Ok ? "good" : "bad");
+            Text(r, CommName(sel.Kind) + "：" + sel.FromName + " → " + Destination.Name(game.Net.Spec, sel.Target, game.Mode == Mode.City), "big"); Text(r, sel.Result, sel.Ok ? "good" : "bad");
             if (sel.Body != "") Text(r, "受け取ったページ：「" + sel.Body + "」", "gap");
             Text(r, "経過 " + sel.Elapsed.ToString("0") + " ms　送信 " + sel.Sent + "　到着 " + sel.Received + "　損失 " + sel.Lost + "　再送 " + sel.Retransmits, "small dim gap");
             foreach (var h in sel.Hops) Text(r, h, "small");
@@ -177,7 +179,7 @@ namespace PacketAdventure.Game
             if (game.Mode == Mode.Title) return;
             if (game.Mode == Mode.City)
             {
-                Text(s, "都市のネットワーク", "h2"); Text(s, "設定をいじって通信できなくなったら、ここで戻せる。受注中のミッションの障害は残る。", "small dim");
+                Text(s, "都市のネットワーク", "h2"); Text(s, "設定を変えて通信できなくなったときは、ここで元に戻せる。受注中のミッションで起きている障害は、そのまま残る。", "small dim");
                 Btn(Box(s, "row"), "都市のネットワークを元に戻す", () => Confirm("機器の設定とケーブルを、すべて元の状態に戻す？", () => { game.CityObs.Resume(); game.CityObs.ClearPulses(); HideObserve(); game.Missions.RestoreCity(); game.Missions.Active?.OnStart(game.CityNet); game.CityObs.Refresh(); game.Save(); Toast("都市のネットワークを元に戻した", "good"); }));
                 Btn(Box(s, "row"), "動けなくなったので地区の入口へ戻る", () => { CloseModal(); game.Respawn(); });
             }

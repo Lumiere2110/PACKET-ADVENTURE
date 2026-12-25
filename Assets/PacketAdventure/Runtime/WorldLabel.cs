@@ -34,15 +34,23 @@ namespace PacketAdventure.Game
                     if (i == 0) box = b; else box.Encapsulate(b);
                 }
                 // 後ろに木や窓の明かりがあっても読めるように、暗い下地を敷く
-                var q = GameObject.CreatePrimitive(PrimitiveType.Quad); Destroy(q.GetComponent<Collider>()); q.name = "下地"; q.transform.SetParent(transform, false);
+                var q = new GameObject("下地"); q.AddComponent<MeshFilter>().sharedMesh = Quad(); q.transform.SetParent(transform, false);
                 box.Expand(new Vector3(box.size.y * 0.35f, box.size.y * 0.22f, 0)); q.transform.localPosition = box.center + Vector3.forward * 0.04f; q.transform.localScale = new Vector3(box.size.x, box.size.y, 1);
-                plate = q.GetComponent<Renderer>();
+                plate = q.AddComponent<MeshRenderer>();
                 if (basePlate == null) basePlate = Resources.Load<Material>("Materials/Plate");
                 plateMat = new Material(basePlate); plate.sharedMaterial = plateMat;
                 plate.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; plateColor = plateMat.GetColor("_BaseColor");
                 Paint(0);
                 return box;
             }
+        }
+        private static Mesh quad;
+        /// <summary>当たり判定の無い四角形（CreatePrimitive は、ブラウザ版に無い MeshCollider を付けようとしてエラーになる）。</summary>
+        private static Mesh Quad()
+        {
+            if (quad != null) return quad;
+            quad = new Mesh { name = "下地", vertices = new[] { new Vector3(-0.5f, -0.5f, 0), new Vector3(0.5f, -0.5f, 0), new Vector3(-0.5f, 0.5f, 0), new Vector3(0.5f, 0.5f, 0) }, uv = new[] { Vector2.zero, Vector2.right, Vector2.up, Vector2.one }, triangles = new[] { 0, 3, 1, 3, 0, 2 } };
+            quad.RecalculateNormals(); quad.RecalculateBounds(); return quad;
         }
         internal void Paint(float a) { Alpha = a; foreach (var t in texts) { t.alpha = a; t.enabled = a > 0.01f; } plate.enabled = a > 0.01f; var c = plateColor; c.a *= a; plateMat.SetColor("_BaseColor", c); }
 

@@ -71,7 +71,7 @@ namespace PacketAdventure.Game
             Show(hud, city && !ModalOpen); Show(tags, city ? !ModalOpen : true);
             if (city)
             {
-                chips.text = "チップ " + game.Progress.chips + "　隠しデータ " + game.Progress.fragments.Count + "/" + Fragments.All.Length;
+                chips.text = "向き：" + Destination.Compass(game.Cam.Yaw) + "　チップ " + game.Progress.chips + "　隠しデータ " + game.Progress.fragments.Count + "/" + Fragments.All.Length;
                 Show(prompt, game.Near != null && !ModalOpen);
                 if (game.Near != null) promptText.text = game.Near.Label + (game.Near.Kind == Target.Npc ? " と話す" : " を調べる");
                 if (bannerTime > 0 && !ModalOpen) { bannerTime -= Time.deltaTime; banner.style.opacity = Mathf.Clamp01(Mathf.Min(bannerTime, 3.4f - bannerTime) * 2); }
@@ -82,13 +82,11 @@ namespace PacketAdventure.Game
             DrawTags();
         }
 
-        private string missionKey = "", missionStepKey = "";
+        private string missionKey = "";
         private void DrawMission()
         {
             var ms = game.Missions; var m = ms.Active; var o = ms.Current;
-            var stepKey = m == null ? "none" : m.Id + "/" + game.Progress.step;
-            if (stepKey != missionStepKey) { missionStepKey = stepKey; showHint = false; }
-            var key = m == null ? "none" + game.Progress.completed.Count : m.Id + game.Progress.step + showHint;
+            var key = m == null ? "none" + game.Progress.completed.Count : m.Id + game.Progress.step;
             if (key == missionKey) return;
             missionKey = key;
             missionCard.Clear();
@@ -97,22 +95,17 @@ namespace PacketAdventure.Game
                 var next = Content.Missions.All.FirstOrDefault(x => x.Main && ms.Available(x));
                 Text(missionCard, next != null ? "次の行き先" : "自由探索", "dim small");
                 Text(missionCard, next != null ? City.Area(next.Area).Name + "の「" + next.Giver + "」と話す" : "すべてのメインミッションを達成！", "big");
-                Text(missionCard, next != null ? "黄色い目印の方へ。寄り道も自由。" : "サブミッション、隠しデータ、実験・構築モードを楽しもう。", "small dim");
+                Text(missionCard, next != null ? "黄色い目印の住民に近づき、E キーで話す。" : "サブミッション、隠しデータ、実験・構築モードを楽しもう。", "small dim");
                 return;
             }
             Text(missionCard, m.Kind + "・" + m.Level, "dim small"); Text(missionCard, m.Title, "big");
             var bar = Box(missionCard, "bar gap"); Box(bar).style.width = new Length(100f * game.Progress.step / m.Steps.Length, LengthUnit.Percent);
             if (o != null)
             {
-                Text(missionCard, o.Text, "gap");
-                if (o.Hint != "") Text(missionCard, showHint ? "ヒント：" + o.Hint : "H キーでヒント", showHint ? "small gold gap" : "tiny dim gap");
+                Text(missionCard, "目的", "tiny accent gap"); Text(missionCard, o.Why != "" ? o.Why : m.Goal, "small");
+                Text(missionCard, "やること", "tiny accent gap"); Text(missionCard, o.Text);
+                Text(missionCard, "手順", "tiny accent gap"); Text(missionCard, o.Hint, "small gold");
             }
-        }
-        private bool showHint;
-        private void LateUpdate()
-        {
-            var kb = UnityEngine.InputSystem.Keyboard.current;
-            if (kb != null && kb.hKey.wasPressedThisFrame && game.Mode == Mode.City && !ModalOpen) showHint = !showHint;
         }
 
         // ───────── 目印と名札 ─────────
@@ -154,12 +147,14 @@ namespace PacketAdventure.Game
             e.style.translate = new Translate(new Length(-50, LengthUnit.Percent), new Length(-100, LengthUnit.Percent));
             return true;
         }
-        private void Tag(Vector3 at, string text, Color c)
+        private void Tag(Vector3 at, string text, Color c, bool keep = false)
         {
             if (tagCount >= tagPool.Count) { var n = Text(tags, "", "tag"); n.pickingMode = PickingMode.Ignore; tagPool.Add(n); }
             var l = tagPool[tagCount];
-            if (!Place(l, at, false)) return;
-            Show(l, true); l.text = text; l.style.color = c; if (Settle(l, 4)) tagCount++;
+            if (!Place(l, at, keep)) return;
+            Show(l, true); l.text = text; l.style.color = c;
+            // 画面の外にあるものは、端に寄せて全体が見えるようにする
+            if (keep && l.resolvedStyle.width > 1) l.style.left = Mathf.Clamp(l.style.left.value.value, l.resolvedStyle.width / 2 + 18, root.resolvedStyle.width - l.resolvedStyle.width / 2 - 18); if (Settle(l, 4)) tagCount++;
         }
 
         private void DrawTags()
@@ -177,6 +172,12 @@ namespace PacketAdventure.Game
             var obs = game.Obs; var p = game.Progress;
             if (game.Mode == Mode.City && !ModalOpen)
             {
+                // 通信中は、宛先の機器に印を付ける
+                if (obs.Active && shownComm != null && shownComm.Status == CommStatus.Running)
+                {
+                    var to = Destination.Find(game.Net.Spec, shownComm.Target, true);
+                    if (to != null && game.City.Devices.TryGetValue(to.id, out var dst)) Tag(dst.transform.position + Vector3.up * (dst.Height + 0.4f), "宛先：" + to.name, Art.Hex(0xFFE27A), true);
+                }
                 foreach (var i in game.Scanned.Where(x => x != null).OrderBy(x => (x.transform.position - game.Player.transform.position).sqrMagnitude))
                 {
                     if (i == null || !i.gameObject.activeSelf) continue;
@@ -249,7 +250,7 @@ namespace PacketAdventure.Game
         public void BlurInput() { root?.focusController?.focusedElement?.Blur(); }
         public void ResetState()
         {
-            showHint = false; missionKey = ""; missionStepKey = ""; bannerTime = 0;
+            missionKey = ""; bannerTime = 0;
             if (banner != null) banner.style.opacity = 0;
             pickedComm = ""; entry = ""; category = "機器"; mapArea = "";
             HideObserve(); ClearToasts();
@@ -268,7 +269,7 @@ namespace PacketAdventure.Game
             observeKey = key;
             observeInfo.Clear();
             var a = Box(observeInfo); a.style.width = new Length(25, LengthUnit.Percent); a.style.paddingRight = 14;
-            Text(a, shownComm.FromName + " → " + shownComm.Target, "small dim"); Text(a, CommName(shownComm.Kind), "big");
+            Text(a, shownComm.FromName + " → " + Destination.Name(game.Net.Spec, shownComm.Target, game.Mode == Mode.City), "small dim"); Text(a, CommName(shownComm.Kind), "big");
             Text(a, shownComm.Status == CommStatus.Running ? "通信中…" : shownComm.Result, shownComm.Status == CommStatus.Running ? "accent small" : shownComm.Ok ? "good small" : "bad small");
             if (shownComm.Kind == "TCP" || shownComm.Kind == "UDP") Text(a, "送信 " + shownComm.Sent + "　到着 " + shownComm.Received + "　損失 " + shownComm.Lost + "　再送 " + shownComm.Retransmits + "　経過 " + shownComm.Elapsed.ToString("0") + "ms", "tiny gap");
             if (shownComm.Hops.Count > 0) foreach (var h in shownComm.Hops.Skip(Math.Max(0, shownComm.Hops.Count - 5))) Text(a, h, "tiny");
@@ -372,7 +373,7 @@ namespace PacketAdventure.Game
             var ms = game.Missions; var active = ms.Active;
             if (active != null && active.Giver == n.Name)
             {
-                Speak(n.Name, new[] { "いまの目標は「" + (ms.Current?.Text ?? "") + "」。" + (string.IsNullOrEmpty(ms.Current?.Hint) ? "" : ms.Current.Hint) }, 0, r =>
+                Speak(n.Name, new[] { "目的：" + (string.IsNullOrEmpty(ms.Current?.Why) ? active.Goal : ms.Current.Why) + "\nやること：" + (ms.Current?.Text ?? "") + (string.IsNullOrEmpty(ms.Current?.Hint) ? "" : "\n手順：" + ms.Current.Hint) }, 0, r =>
                 {
                     if (ms.Current?.Quiz != null) Btn(r, "答える (Q)", () => OpenQuiz(ms.Current.Quiz(ms.Context)), "primary");
                     Btn(r, "最初からやり直す", () => Confirm("ミッションを最初からやり直す？ 都市の設定も、開始時の状態に戻る。", () => game.Accept(active)));
@@ -393,7 +394,7 @@ namespace PacketAdventure.Game
             chat.TryGetValue(n.Id, out var i); chat[n.Id] = i + 1;
             Speak(n.Name, new[] { n.Chat[i % n.Chat.Length] }, 0, r => Btn(r, "話を終える", CloseModal, "primary"));
         }
-        private void Offer(Mission m) => Speak(m.Giver, m.Intro, 0, r => { Btn(r, "またあとで", CloseModal); Btn(r, "引き受ける", () => { CloseModal(); game.Accept(m); }, "primary"); });
+        public void Offer(Mission m, int page = 0) => Speak(m.Giver, m.Intro, page, r => { var g = Box(r.parent, "box"); r.parent.Insert(r.parent.IndexOf(r), g); Text(g, "ミッションの目的", "tiny accent"); Text(g, m.Goal); Btn(r, "またあとで", CloseModal); Btn(r, "引き受ける", () => { CloseModal(); game.Accept(m); }, "primary"); });
 
         public void OpenQuiz(Question q, string note = "")
         {
@@ -442,7 +443,7 @@ namespace PacketAdventure.Game
         public void Welcome()
         {
             var c = OpenModal("card"); c.style.width = 760; c.style.paddingTop = 26; c.style.paddingBottom = 26; c.style.paddingLeft = 32; c.style.paddingRight = 32;
-            Text(c, "探索ロボット、起動完了", "h1"); Text(c, "ここは、すべてがネットワークでつながった未来都市。機器を調べ、通信を実行し、光るカプセルの旅を追いかけよう。", "gap");
+            Text(c, "探索ロボット、起動完了", "h1"); Text(c, "ここは、すべてがネットワークでつながった未来都市。機器を調べて通信を送り、データが届くまでの流れを確かめよう。\nまずは、目の前にいる案内係の「リン」と話そう。黄色い目印が付いている。", "gap");
             foreach (var (k, v) in new[] { ("WASD", "移動（Shift でダッシュ、Space でジャンプ）"), ("マウス", "カメラ（矢印キーか、右ドラッグでも動かせる）"), ("E", "機器を調べる・住民と話す"), ("F", "スキャン：機器の名前と通信ケーブルが見える"), ("Tab", "ミッション・通信記録・図鑑・地図・ロボットの強化"), ("P / N", "通信を一時停止 ／ 1ステップずつ進める"), ("V", "パケットをカメラで追いかける") })
             { var r = Box(c, "row gap"); var l = Text(r, k, "key"); l.style.width = 84; Text(r, v); }
             var f = Box(c, "row gap"); f.style.justifyContent = Justify.FlexEnd; Btn(f, "冒険を始める", CloseModal, "primary");

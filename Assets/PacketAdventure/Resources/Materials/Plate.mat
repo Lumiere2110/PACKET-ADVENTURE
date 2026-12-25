@@ -16,7 +16,7 @@ Material:
   m_InvalidKeywords: []
   m_LightmapFlags: 4
   m_EnableInstancingVariants: 0
-  m_DoubleSidedGI: 0
+  m_DoubleSidedGI: 1
   m_CustomRenderQueue: 2999
   stringTagMap:
     RenderType: Transparent
@@ -56,7 +56,7 @@ Material:
     - _ZWrite: 0
     m_Colors:
     - _BaseColor: {r: 0.02, g: 0.03, b: 0.09, a: 0.74}
-    - _Color: {r: 1, g: 1, b: 1, a: 1}
+    - _Color: {r: 0.02, g: 0.03, b: 0.089999996, a: 0.74}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
 --- !u!114 &2321854613115876582

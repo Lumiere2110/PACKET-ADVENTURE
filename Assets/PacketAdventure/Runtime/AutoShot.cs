@@ -58,10 +58,10 @@ namespace PacketAdventure.Game
                 G.Player.Teleport(gate.transform.position - to.normalized * 5 + Vector3.up * 0.2f); G.Cam.Yaw = yaw; G.Cam.Pitch = 4; G.Cam.Snap(); yield return Shot("gate-" + gate.A + "-" + gate.B, 1);
             }
             G.Player.Teleport(CityBuilder.Center("plaza") + new Vector3(3, 0.2f, 14)); G.Cam.Yaw = 0; G.Cam.Pitch = 8; G.Cam.Snap(); yield return Shot("gate-far", 1);
-            var m1 = Content.Missions.Find("m1"); G.Accept(m1);
+            var m1 = Content.Missions.Find("m1"); G.Ui.Offer(m1, m1.Intro.Length - 1); yield return Shot("offer", 0.5f); G.Accept(m1); G.Ui.CloseModal(); yield return Shot("guide-1", 0.5f);
             G.Scan(); yield return Shot("scan", 1.2f); Check(G.Progress.step == 1, "スキャンの目標が進む");
             Near("pc-a"); yield return new WaitForSecondsRealtime(0.6f); Check(G.Near != null && G.Near.Id == "pc-a", "近づくと調べられる：" + G.Near?.Id); yield return Shot("near");
-            G.Use(G.City.Devices["pc-a"]); yield return Shot("device");
+            DevicePanel.Remember("pc-a", "ping", "192.168.1.11"); G.Use(G.City.Devices["pc-a"]); yield return Shot("device");
             G.Ui.CloseModal(); G.Run("ping", "pc-a", "192.168.1.11", 5);
             G.Cam.Yaw = -60; G.Cam.Pitch = 34; G.Cam.Distance = 15; yield return Shot("ping", 1.1f);
             var t = 0f; while (G.CityObs.Active && t < 40) { t += Time.unscaledDeltaTime; yield return null; }
@@ -76,6 +76,8 @@ namespace PacketAdventure.Game
             G.Run("TCP", "pc-a", "192.168.10.5", 5); for (var i = 0; i < 5; i++) { G.CityObs.Step(); while (G.CityObs.Stepping) yield return null; } yield return null; yield return null; Check(G.Missions.Current?.Quiz != null, "観察の目標が進む");
             G.Ui.OpenQuiz(G.Missions.Current.Quiz(G.Missions.Context)); yield return Shot("quiz"); G.Ui.CloseModal(); G.Answered(); yield return null; yield return null;
             Check(G.Progress.areas.Contains("connect"), "接続地区が開く"); G.Ui.CloseModal(); G.CityObs.SkipToEnd(); G.Cam.Distance = 7.5f;
+            // 依頼の目標を、1つずつ表示する
+            foreach (var id in new[] { "m2", "s1", "m5", "m8", "m17" }) { var g = Content.Missions.Find(id); G.Accept(g); for (var i = 0; i < g.Steps.Length; i++) { G.Progress.step = i; yield return Shot("guide-" + id + "-" + (i + 1), 0.4f); } G.Ui.Talk(Content.Npcs.All.First(x => x.Name == g.Giver)); yield return Shot("guide-" + id + "-talk", 0.4f); G.Ui.CloseModal(); G.Missions.Abandon(); }
             // 全地区と全メニュー
             foreach (var a in City.Areas) if (!G.Progress.areas.Contains(a.Id)) G.Progress.areas.Add(a.Id);
             foreach (var m in Content.Missions.All.Take(9)) if (!G.Progress.Done(m.Id)) G.Progress.completed.Add(m.Id);

@@ -26,11 +26,11 @@ namespace PacketAdventure.Content
             new Area { Id = "routing", Name = "通信地区", Theme = "IPアドレス・ルーティング", X = 1, Z = 1, Color = 0xFFC24D, Next = new[] { "connect", "server" },
                 About = "4基のルーター塔が、地区と地区の間の道を決めている。" },
             new Area { Id = "server", Name = "サーバー地区", Theme = "DNS・DHCP・HTTP・HTTPS", X = 0, Z = 1, Color = 0xB48CFF, Next = new[] { "routing", "research", "plaza" },
-                About = "名前・住所・ページを配るサーバーたちが並ぶ、都市の頭脳。" },
+                About = "DNS・DHCP・Web などのサーバーが並ぶ地区。" },
             new Area { Id = "research", Name = "通信研究地区", Theme = "TCP・UDP・OSI参照モデル", X = -1, Z = 1, Color = 0xFF7AC6, Next = new[] { "server", "defense" },
                 About = "雑音の多い実験回線を使い、確実に届ける方法を研究している。" },
             new Area { Id = "defense", Name = "防衛地区", Theme = "ネットワークセキュリティ", X = -1, Z = 0, Color = 0xFF5B5B, Next = new[] { "research", "external", "plaza" },
-                About = "都市の内と外の境目。巨大な門が通信を1つずつ調べる。" },
+                About = "都市の内と外の境目。ファイアウォールが通信を1つずつ調べる。" },
             new Area { Id = "external", Name = "外部ネットワーク地区", Theme = "WAN・NAT・インターネット", X = -1, Z = -1, Color = 0x5C8CFF, Next = new[] { "defense", "manage" },
                 About = "都市の外、インターネットへつながる港。" },
             new Area { Id = "manage", Name = "管理地区", Theme = "VLAN・ネットワーク全体の管理", X = 0, Z = -1, Color = 0xF4F7FF, Next = new[] { "external", "plaza" },
@@ -294,14 +294,14 @@ namespace PacketAdventure.Content
 
         public static readonly Preset[] All =
         {
-            new Preset { Id = "two", Name = "2つのLANとルーター", Make = TwoLans, Try = "PC-1からPC-2、SV-1へpingを送り、TTLの違いを比べる。PC-1のゲートウェイを消すとどうなる？" },
-            new Preset { Id = "detour", Name = "う回路", Make = Detour, Try = "R1–R2のケーブルを切ってPC-1→192.168.2.80へping。行きはメトリックの大きい予備の経路に切り替わるが、帰り道は？ R4の経路も直してみよう。" },
-            new Preset { Id = "loss", Name = "雑音の多い回線", Make = () => Line(25, 100, 20), Try = "UDPとTCPで192.168.2.80へ20個ずつ送り、届いた数と時間を比べる。損失率も変えてみよう。" },
-            new Preset { Id = "narrow", Name = "細い回線と混雑", Make = () => Line(0, 1, 20), Try = "UDPで50個送ると、送信待ちの列があふれて捨てられる。帯域を100Mbpsに広げると？" },
-            new Preset { Id = "guard", Name = "ファイアウォール", Make = Guard, Try = "ルールの順番を入れ替えて、不審な端末からhttp://192.168.2.80/を開けるか試す。" },
-            new Preset { Id = "vlan", Name = "VLANで分ける", Make = Vlans, Try = "営業1→営業2(192.168.1.11)と、営業1→開発1(192.168.1.20)へpingを送り比べる。" },
-            new Preset { Id = "loop", Name = "輪になったスイッチ", Make = Loop, Try = "PC-1から192.168.1.11へping。何が起きる？ 1本切ると直る（実際の機器はSTPという仕組みで防ぐ）。" },
-            new Preset { Id = "services", Name = "DHCP・DNS・Web", Make = Services, Try = "PC-1でDHCPを実行してから、http://www.lab.test/ と https://www.lab.test/ を開いて見比べる。" },
+            new Preset { Id = "two", Name = "2つのLANとルーター", Make = TwoLans, Try = "PC-1 から PC-2（192.168.1.11）と SV-1（192.168.2.80）へ ping を送り、TTL の違いを比べる。次に PC-1 のデフォルトゲートウェイを消し、どちらに届かなくなるかを確かめる。" },
+            new Preset { Id = "detour", Name = "う回路", Make = Detour, Try = "R1 と R2 の間のケーブルを切り、PC-1 から SV-1（192.168.2.80）へ ping を送る。行きは予備の経路に切り替わる。返事も戻るように、R4 の経路を直す。" },
+            new Preset { Id = "loss", Name = "雑音の多い回線", Make = () => Line(25, 100, 20), Try = "UDP と TCP で SV-1（192.168.2.80）へ20個ずつ送り、届いた数と時間を比べる。ケーブルを押すと、損失率を変えられる。" },
+            new Preset { Id = "narrow", Name = "細い回線と混雑", Make = () => Line(0, 1, 20), Try = "UDP で SV-1（192.168.2.80）へ50個送ると、送信待ちの列があふれて一部が捨てられる。帯域を 100Mbps に広げ、届く数の違いを比べる。" },
+            new Preset { Id = "guard", Name = "ファイアウォール", Make = Guard, Try = "ファイアウォールのルールの順番を入れ替え、不審な端末から SV-1 のページ（http://192.168.2.80/）を開けるかを比べる。" },
+            new Preset { Id = "vlan", Name = "VLANで分ける", Make = Vlans, Try = "営業1 から、同じ VLAN の営業2（192.168.1.11）と、違う VLAN の開発1（192.168.1.20）へ ping を送り、結果を比べる。" },
+            new Preset { Id = "loop", Name = "輪になったスイッチ", Make = Loop, Try = "PC-1 から PC-2（192.168.1.11）へ ping を送り、同じフレームが回り続ける様子を見る。ケーブルを1本切ると直る。実際の機器は、STP という仕組みで防ぐ。" },
+            new Preset { Id = "services", Name = "DHCP・DNS・Web", Make = Services, Try = "PC-1 で「アドレスをもらう(DHCP)」を実行する。次に http://www.lab.test/ と https://www.lab.test/ を開き、データの中身が読めるかを比べる。" },
         };
     }
 }

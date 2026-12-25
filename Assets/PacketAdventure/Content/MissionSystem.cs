@@ -43,16 +43,19 @@ namespace PacketAdventure.Content
 
     public sealed class Objective
     {
-        public string Text, Hint, Marker;
+        public string Text, Hint, Marker, Why = "";   // やること・手順・目印を付ける機器・目的
         public Func<MissionContext, bool> Done;
         public Func<MissionContext, Question> Quiz;
         public Objective(string marker, string text, string hint, Func<MissionContext, bool> done) { Marker = marker; Text = text; Hint = hint; Done = done; }
         public Objective(string text, string hint, Func<MissionContext, Question> quiz) { Text = text; Hint = hint; Quiz = quiz; Done = c => c.Answered; }
+        /// <summary>この目標の目的を書き足す。</summary>
+        public Objective For(string why) { Why = why; return this; }
     }
 
     public sealed class Mission
     {
         public string Id, Title, Area, Kind, Level, Giver, Unlock;
+        public string Goal = "";     // ミッション全体の目的
         public bool Main;
         public string[] Requires = { };
         public string[] Intro = { }, Outro = { };
