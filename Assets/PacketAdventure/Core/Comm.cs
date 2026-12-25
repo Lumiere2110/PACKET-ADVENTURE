@@ -55,6 +55,8 @@ namespace PacketAdventure.Net
         /// <summary>名前なら DNS で調べ、IP アドレスならそのまま使う。</summary>
         private static void Resolve(NetworkSystem net, Node node, Comm c, string target, Action<uint> then)
         {
+            target = (target ?? "").Trim();
+            if (target == "") { c.Fail("宛先が空"); return; }
             if (Ip.TryParse(target, out var ip)) { c.ResolvedIp = ip; then(ip); return; }
             if (!Ip.TryParse(node.Spec.dns, out var server)) { c.Fail("DNSサーバーが設定されていないので、名前「" + target + "」をIPアドレスに変換できない"); return; }
             var port = node.NewPort();
@@ -77,7 +79,7 @@ namespace PacketAdventure.Net
                 {
                     Dst = server, Proto = Proto.Udp, SPort = port, DPort = ServerSystem.DnsPort, DataLen = 40,
                     Data = new Msg { Kind = "DNS", Name = target, Text = target + " の A レコードは？" }
-                }, c.Id, rec, why => { if (!done) { done = true; c.Fail("DNSサーバーに問い合わせできない：" + why); } });
+                }, c.Id, rec, why => { if (!done) { done = true; node.Udp.Remove(port); c.Fail("DNSサーバーに問い合わせできない：" + why); } });
                 net.After(2500, () =>
                 {
                     if (done || c.Status != CommStatus.Running) return;
@@ -152,15 +154,25 @@ namespace PacketAdventure.Net
         {
             url = (url ?? "").Trim();
             var tls = url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
-            var rest = tls ? url.Substring(8) : url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? url.Substring(7) : url;
-            var slash = rest.IndexOf('/');
-            var host = slash >= 0 ? rest.Substring(0, slash) : rest;
-            var path = slash >= 0 ? rest.Substring(slash) : "/";
+            var http = url.StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+            var rest = tls ? url.Substring(8) : http ? url.Substring(7) : url;
             var c = net.NewComm(tls ? "HTTPS" : "HTTP", node, url);
+            if (!tls && !http && rest.Contains("://")) { c.Fail("http:// または https:// で始まるURLを入力する"); return c; }
+            var slash = rest.IndexOf('/');
+            var hostPort = slash >= 0 ? rest.Substring(0, slash) : rest;
+            var path = slash >= 0 ? rest.Substring(slash) : "/";
+            var host = hostPort;
+            var port = tls ? ServerSystem.HttpsPort : ServerSystem.HttpPort;
+            var colon = hostPort.IndexOf(':');
+            if (colon >= 0)
+            {
+                host = hostPort.Substring(0, colon);
+                if (!int.TryParse(hostPort.Substring(colon + 1), out port) || port < 1 || port > 65535) { c.Fail("ポート番号が正しくない"); return c; }
+            }
             if (host == "") { c.Fail("URLが空"); return c; }
             Resolve(net, node, c, host, ip =>
             {
-                var t = TcpSystem.Open(net, node, ip, tls ? ServerSystem.HttpsPort : ServerSystem.HttpPort, c.Id);
+                var t = TcpSystem.Open(net, node, ip, port, c.Id);
                 t.OnFail = c.Fail;
                 void Get(StepRecord rec)
                 {
@@ -206,10 +218,12 @@ namespace PacketAdventure.Net
         public static Comm UdpStream(NetworkSystem net, Node node, string target, int count)
         {
             var c = net.NewComm("UDP", node, target);
+            if (count <= 0) { c.Fail("送信個数は1以上"); return c; }
             Resolve(net, node, c, target, ip =>
             {
                 var port = node.NewPort();
-                node.Udp[port] = (p, rec) => c.Fail(p.Summary);
+                void Fail(string why) { node.Udp.Remove(port); c.Fail(why); }
+                node.Udp[port] = (p, rec) => Fail(p.Summary);
                 void Send(int i)
                 {
                     if (c.Status != CommStatus.Running) return;
@@ -218,10 +232,12 @@ namespace PacketAdventure.Net
                     {
                         Dst = ip, Proto = Proto.Udp, SPort = port, DPort = ServerSystem.UdpDataPort, DataLen = TcpConnection.Mss,
                         Data = new Msg { Kind = "DATA", Name = i + "/" + count, Part = i, Parts = count, Text = "データ " + i + "/" + count }
-                    }, c.Id, rec, c.Fail));
+                    }, c.Id, rec, why => { if (!why.Contains("輻輳")) Fail(why); }));
+                    if (c.Status != CommStatus.Running) return;
                     if (i < count) net.After(6, () => Send(i + 1));
                     else net.After(4000, () =>
                     {
+                        if (c.Status != CommStatus.Running) return;
                         node.Udp.Remove(port);
                         if (c.Received == 0) c.Fail("1個も届かなかった");
                         else c.Done(c.Sent + "個中 " + c.Received + "個が到着（" + (c.Sent - c.Received) + "個は失われたまま）");
@@ -236,6 +252,7 @@ namespace PacketAdventure.Net
         public static Comm TcpTransfer(NetworkSystem net, Node node, string target, int count)
         {
             var c = net.NewComm("TCP", node, target);
+            if (count <= 0) { c.Fail("送信個数は1以上"); return c; }
             Resolve(net, node, c, target, ip =>
             {
                 var t = TcpSystem.Open(net, node, ip, ServerSystem.TcpDataPort, c.Id);
@@ -262,14 +279,16 @@ namespace PacketAdventure.Net
         {
             var c = net.NewComm("DHCP", node, "ブロードキャスト");
             var spec = node.Spec;
+            if (!spec.power) { c.Fail(node.Name + "の電源が切れている"); return c; }
             var mac = spec.Mac(0);
             spec.ports[0].ip = ""; spec.gateway = ""; spec.dns = "";
             net.ConfigChanged();
+            void Fail(string why) { node.Udp.Remove(ServerSystem.DhcpClientPort); c.Fail(why); }
             void Say(string type, DhcpOffer o, StepRecord rec) => IpLayer.HostSend(net, node, new Packet
             {
                 Dst = Ip.Broadcast, Proto = Proto.Udp, SPort = ServerSystem.DhcpClientPort, DPort = ServerSystem.DhcpServerPort, DataLen = 240,
                 Data = new Msg { Kind = "DHCP", Name = type, Text = type == "DISCOVER" ? "アドレスを貸してください" : Ip.Text(o.Address) + " を使います", Dhcp = new DhcpOffer { Type = type, ClientMac = mac, Address = o?.Address ?? 0, Server = o?.Server ?? 0 } }
-            }, c.Id, rec, c.Fail);
+            }, c.Id, rec, Fail);
             var asked = false;
             node.Udp[ServerSystem.DhcpClientPort] = (p, rec) =>
             {
@@ -295,7 +314,7 @@ namespace PacketAdventure.Net
                 rec.Add("DHCP DISCOVER：「アドレスをください」とLAN全体に呼びかける", Verdict.Send);
                 Say("DISCOVER", null, rec);
             });
-            net.After(5000, () => { node.Udp.Remove(ServerSystem.DhcpClientPort); c.Fail("DHCPサーバーから応答が無い"); });
+            net.After(5000, () => { if (c.Status != CommStatus.Running) return; Fail("DHCPサーバーから応答が無い"); });
             return c;
         }
 
@@ -303,6 +322,7 @@ namespace PacketAdventure.Net
         public static Comm PortScan(NetworkSystem net, Node node, string target, int[] ports)
         {
             var c = net.NewComm("ポートスキャン", node, target);
+            if (ports == null || ports.Length == 0) { c.Fail("調べるポートが無い"); return c; }
             Resolve(net, node, c, target, ip =>
             {
                 var left = ports.Length;

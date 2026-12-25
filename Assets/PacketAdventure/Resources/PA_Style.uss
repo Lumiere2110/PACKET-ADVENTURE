@@ -41,6 +41,9 @@ Label { white-space: pre-wrap; padding: 0; margin: 0; }
 .shade { background-color: rgba(4,6,18,0.6); align-items: center; justify-content: center; }
 .modal { width: 1120px; height: 720px; background-color: rgb(15,20,44); border-radius: 14px; padding: 20px 24px; }
 .dock { position: absolute; right: 14px; top: 14px; bottom: 14px; width: 500px; background-color: rgb(15,20,44); border-radius: 12px; padding: 14px 16px; }
+.dock .field > Label { width: 170px; flex-shrink: 0; }
+.dock .input.wide { width: auto; flex-grow: 1; flex-shrink: 1; min-width: 120px; }
+.dock .row > .input { width: 120px; flex-grow: 1; flex-shrink: 1; }
 .tabs { flex-direction: row; flex-wrap: wrap; margin-top: 8px; margin-bottom: 10px; flex-shrink: 0; }
 .tab { background-color: rgba(43,55,104,0.55); color: rgb(190,204,238); border-width: 0; border-radius: 7px; padding: 7px 14px; margin: 0 6px 6px 0; font-size: 15px; }
 .tab:hover { background-color: rgb(64,82,150); }

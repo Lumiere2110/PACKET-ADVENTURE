@@ -69,7 +69,7 @@ namespace PacketAdventure.Game
             var f = Box(r, "row gap");
             if (ms.Current?.Quiz != null) Btn(f, "答える (Q)", () => OpenQuiz(ms.Current.Quiz(ms.Context)), "primary");
             Btn(f, "最初からやり直す", () => Confirm("ミッションを最初からやり直す？ 都市の設定も、開始時の状態に戻る。", () => game.Accept(x)));
-            Btn(f, "あきらめる", () => { ms.Abandon(); DrawMenu(); }, "danger");
+            Btn(f, "あきらめる", () => Confirm("受注中のミッションをあきらめる？ 都市の設定も元に戻る。", () => { game.Abandon(); OpenMenu("ミッション"); }), "danger");
         }
 
         private void CommTab()
@@ -118,11 +118,11 @@ namespace PacketAdventure.Game
                 var row = Box(l, "row");
                 for (var x = -1; x <= 1; x++)
                 {
-                    var a = City.Areas.FirstOrDefault(q => q.X == x && q.Z == z); var c = Box(row); c.style.width = 166; c.style.height = 150; c.style.marginRight = 8; c.style.marginBottom = 8;
+                    var a = City.Areas.FirstOrDefault(q => q.X == x && q.Z == z); var c = Box(row); c.style.width = 174; c.style.height = 150; c.style.marginRight = 6; c.style.marginBottom = 8;
                     if (a == null) continue;
                     var open = p.areas.Contains(a.Id);
-                    var b = Btn(c, open ? a.Name + "\n" + a.Theme + "\n" + Content.Missions.All.Count(m => m.Area == a.Id && p.Done(m.Id)) + "/" + Content.Missions.All.Count(m => m.Area == a.Id) + "　かけら " + Fragments.All.Count(f => f.Area == a.Id && p.fragments.Contains(f.Id)) + "/3" + (game.Area == a.Id ? "\n（現在地）" : "") : "閉鎖中", () => { mapArea = a.Id; DrawMenu(); });
-                    b.style.height = 146; b.style.whiteSpace = WhiteSpace.Normal; b.style.fontSize = 14; b.SetEnabled(open);
+                    var b = Btn(c, open ? a.Name + "\n" + a.Theme + "\n達成 " + Content.Missions.All.Count(m => m.Area == a.Id && p.Done(m.Id)) + "/" + Content.Missions.All.Count(m => m.Area == a.Id) + "　データ " + Fragments.All.Count(f => f.Area == a.Id && p.fragments.Contains(f.Id)) + "/3" + (game.Area == a.Id ? "\n（現在地）" : "") : "閉鎖中", () => { mapArea = a.Id; DrawMenu(); });
+                    b.style.height = 146; b.style.whiteSpace = WhiteSpace.Normal; b.style.fontSize = 13; b.style.paddingLeft = b.style.paddingRight = 8; b.SetEnabled(open);
                     if (open) { var col = Art.Hex(a.Color); b.style.backgroundColor = Color.Lerp(Art.Hex(0x141A38), col, mapArea == a.Id ? 0.55f : 0.25f); }
                 }
             }
@@ -169,7 +169,7 @@ namespace PacketAdventure.Game
         {
             var s = Scroll(menuBody); var p = game.Progress;
             void Level(string name, float[] values, Func<float> get, Action<float> set, Func<float, string> show)
-            { var r = Box(s, "field"); Text(r, name); foreach (var v in values) Btn(r, show(v), () => { set(v); DrawMenu(); }, "mini" + (Mathf.Abs(get() - v) < 0.01f ? " on" : "")); }
+            { var r = Box(s, "field"); Text(r, name); foreach (var v in values) Btn(r, show(v), () => { set(v); game.Save(); DrawMenu(); }, "mini" + (Mathf.Abs(get() - v) < 0.01f ? " on" : "")); }
             Text(s, "音と操作", "h2");
             Level("音量", new[] { 0, 0.3f, 0.5f, 0.7f, 1f }, () => p.volume, v => { p.volume = v; Sfx.SetVolume(v); }, v => v == 0 ? "消す" : (v * 100).ToString("0"));
             Level("カメラの速さ", new[] { 0.4f, 0.7f, 1f, 1.5f, 2.2f }, () => p.sensitivity, v => { p.sensitivity = v; game.Cam.Sensitivity = v; }, v => "×" + v);
@@ -178,7 +178,7 @@ namespace PacketAdventure.Game
             if (game.Mode == Mode.City)
             {
                 Text(s, "都市のネットワーク", "h2"); Text(s, "設定をいじって通信できなくなったら、ここで戻せる。受注中のミッションの障害は残る。", "small dim");
-                Btn(Box(s, "row"), "都市のネットワークを元に戻す", () => Confirm("機器の設定とケーブルを、すべて元の状態に戻す？", () => { game.Missions.RestoreCity(); game.Missions.Active?.OnStart(game.CityNet); game.CityObs.Refresh(); game.Save(); Toast("都市のネットワークを元に戻した", "good"); }));
+                Btn(Box(s, "row"), "都市のネットワークを元に戻す", () => Confirm("機器の設定とケーブルを、すべて元の状態に戻す？", () => { game.CityObs.Resume(); game.CityObs.ClearPulses(); HideObserve(); game.Missions.RestoreCity(); game.Missions.Active?.OnStart(game.CityNet); game.CityObs.Refresh(); game.Save(); Toast("都市のネットワークを元に戻した", "good"); }));
                 Btn(Box(s, "row"), "動けなくなったので地区の入口へ戻る", () => { CloseModal(); game.Respawn(); });
             }
             Text(s, "モード", "h2"); var m = Box(s, "wrap");
@@ -198,38 +198,42 @@ namespace PacketAdventure.Game
             var left = Box(bench, "card"); left.style.position = Position.Absolute; left.style.left = 14; left.style.top = 14; left.style.width = 236;
             Text(left, w.Building ? "構築モード" : "実験モード", "big");
             Text(left, "道具", "h2"); var t = Box(left, "wrap");
-            foreach (var (id, name) in new[] { ("select", "選ぶ・動かす"), ("connect", "つなぐ"), ("delete", "消す") }) Btn(t, name, () => { w.Tool = id; RefreshBench(); }, "mini" + (w.Tool == id ? " on" : ""));
+            foreach (var (id, name) in new[] { ("select", "選ぶ・動かす"), ("connect", "つなぐ"), ("delete", "消す") }) Btn(t, name, () => { w.SetTool(id); RefreshBench(); }, "mini" + (w.Tool == id ? " on" : ""));
             Text(left, "機器を置く", "h2"); var p = Box(left, "wrap");
-            foreach (var q in Workbench.Palette) Btn(p, q.label, () => { w.Tool = q.kind.ToString(); RefreshBench(); }, "mini" + (w.Tool == q.kind.ToString() ? " on" : ""));
-            toolHint = Text(left, w.Tool == "select" ? "機器かケーブルを押すと右に設定が出る。ドラッグで移動。" : w.Tool == "connect" ? (w.ConnectFrom == "" ? "つなぐ1台目を押す。" : "2台目を押す。") : w.Tool == "delete" ? "消したい機器かケーブルを押す。" : "床を押すと、その場所に置く。", "small gold gap");
+            foreach (var q in Workbench.Palette) Btn(p, q.label, () => { w.SetTool(q.kind.ToString()); RefreshBench(); }, "mini" + (w.Tool == q.kind.ToString() ? " on" : ""));
+            toolHint = Text(left, w.Tool == "select" ? "機器かケーブルを押すと右に設定が出る。ドラッグで移動。" : w.Tool == "connect" ? (w.ConnectFrom == "" ? "つなぐ1台目を押す。" : (w.Net.Spec.Device(w.ConnectFrom)?.name ?? "1台目") + " とつなぐ2台目を押す。") : w.Tool == "delete" ? "消したい機器かケーブルを押す。" : "床を押すと、その場所に置く。", "small gold gap");
             Text(left, "まとめて操作", "h2");
             Btn(left, "IPと経路を自動設定", () => { AutoConfig.Apply(w.Net.Spec); game.NetworkChanged(); RefreshBench(); Toast("つなぎ方に合わせて、IPアドレス・ゲートウェイ・経路を設定した", "good"); }, "mini");
             Btn(left, "全端末の疎通テスト", CheckAll, "mini");
-            if (w.Building) Btn(left, "全部消す", () => Confirm("置いた機器をすべて消す？", () => { game.Progress.build = new NetworkSpec(); w.Open(game.Progress.build, true, null); game.Save(); RefreshBench(); }), "mini danger");
-            else Btn(left, "この実験を最初の状態に戻す", () => { w.Open(w.Preset.Make(), false, w.Preset); RefreshBench(); }, "mini");
+            if (w.Building) Btn(left, "全部消す", () => Confirm("置いた機器をすべて消す？", () => { game.Progress.build = new NetworkSpec(); w.Open(game.Progress.build, true, null); HideObserve(); game.Save(); RefreshBench(); }), "mini danger");
+            else Btn(left, "この実験を最初の状態に戻す", () => { w.Open(w.Preset.Make(), false, w.Preset); HideObserve(); RefreshBench(); }, "mini");
             var sep = Box(left, "gap"); Btn(sep, "メニュー (Esc)", () => OpenMenu("設定"), "mini"); Btn(sep, "都市へ戻る", game.StartCity, "mini");
             Text(left, "右ドラッグ 回転　ホイール 拡大\nWASD 視点移動　Delete 削除", "tiny dim gap");
 
+            if (w.Selected != "" && w.Net.Node(w.Selected) != null) { dock = Box(bench, "dock"); benchPanel = new DevicePanel(game, dock, w.Selected, true); }
+            else if (w.SelectedLink != "" && w.Net.Spec.Link(w.SelectedLink) != null) LinkDock(w);
+
             if (!w.Building)
             {
-                var top = Box(bench, "card"); top.style.position = Position.Absolute; top.style.left = 264; top.style.top = 14; top.style.width = 800;
-                var l = Box(top, "wrap"); foreach (var x in Presets.All) Btn(l, x.Name, () => { w.Open(x.Make(), false, x); shownComm = null; RefreshBench(); }, "mini" + (w.Preset == x ? " on" : ""));
+                var top = Box(bench, "card"); top.style.position = Position.Absolute; top.style.left = 264; top.style.top = 14; top.style.right = dock != null ? 528 : 18; top.style.maxWidth = 800;
+                var l = Box(top, "wrap"); foreach (var x in Presets.All) Btn(l, x.Name, () => { w.Open(x.Make(), false, x); HideObserve(); RefreshBench(); }, "mini" + (w.Preset == x ? " on" : ""));
                 Text(top, "試してみよう：" + w.Preset.Try, "small gap");
             }
             else if (w.Net.Spec.devices.Count == 0)
             {
-                var g = Box(bench, "card"); g.style.position = Position.Absolute; g.style.left = 264; g.style.top = 14; g.style.width = 700;
+                var g = Box(bench, "card"); g.style.position = Position.Absolute; g.style.left = 264; g.style.top = 14; g.style.right = 18; g.style.maxWidth = 700;
                 Text(g, "自分だけのネットワークを作ろう", "big"); Text(g, "① 左から機器を選び、床に置く　② 「つなぐ」で2台を順に押す　③ PCを押して ping を送る\n同じスイッチにつないだPC同士は、すぐに通信できる。ルーターを使うときは「IPと経路を自動設定」が便利。", "small gap");
             }
-            if (w.Selected != "" && w.Net.Node(w.Selected) != null) { dock = Box(bench, "dock"); benchPanel = new DevicePanel(game, dock, w.Selected, true); }
-            else if (w.SelectedLink != "" && w.Net.Spec.Link(w.SelectedLink) != null) LinkDock(w);
         }
 
         private void LinkDock(Workbench w)
         {
-            var l = w.Net.Spec.Link(w.SelectedLink); dock = Box(bench, "dock"); dock.style.bottom = StyleKeyword.Auto;
+            var l = w.Net.Spec.Link(w.SelectedLink);
+            var link = w.Net.Links.FirstOrDefault(x => x.Spec == l);
+            if (l == null || link == null) return;
+            dock = Box(bench, "dock"); dock.style.bottom = StyleKeyword.Auto;
             Text(dock, l.wireless ? "無線の接続" : "ケーブル", "h1"); Text(dock, w.Net.Spec.Device(l.a).name + " ― " + w.Net.Spec.Device(l.b).name);
-            var link = w.Net.Links.First(x => x.Spec == l); Text(dock, link.Up ? "接続中" : link.DownReason, link.Up ? "good gap" : "bad gap");
+            Text(dock, link.Up ? "接続中" : link.DownReason, link.Up ? "good gap" : "bad gap");
             Text(dock, "運んだフレーム " + link.Carried + "　失われた数 " + link.Dropped, "small dim gap");
             DevicePanel.LinkEditor(dock, l, t => { game.NetworkChanged(false); Toast(t, "good"); RefreshBench(); }, t => Toast(t, "bad"));
             var r = Box(dock, "row gap"); Btn(r, l.cut ? "つなぎ直す" : "切断する", () => { l.cut = !l.cut; game.NetworkChanged(false); RefreshBench(); }, "primary"); Btn(r, "ケーブルを外す", () => { w.DeleteLink(l.id); RefreshBench(); }, "danger");

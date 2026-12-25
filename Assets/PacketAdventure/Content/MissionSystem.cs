@@ -33,7 +33,7 @@ namespace PacketAdventure.Content
         public bool Ping(string from, string to) => Probe(from, (n, d) => CommSystem.Ping(n, d, to)).Ok;
         public bool Http(string from, string url) => Probe(from, (n, d) => CommSystem.Http(n, d, url)).Ok;
         public Comm Did(string kind, string from, string target, bool? ok = true) =>
-            Comms.FirstOrDefault(c => (kind == null || c.Kind == kind) && (from == null || c.FromId == from) && (target == null || c.Target.TrimEnd('/') == target.TrimEnd('/') || Ip.TryParse(target, out var t) && c.ResolvedIp == t) && (ok == null || c.Ok == ok));
+            Comms.FirstOrDefault(c => (kind == null || c.Kind == kind) && (from == null || c.FromId == from) && (target == null || string.Equals(c.Target.TrimEnd('/'), target.TrimEnd('/'), StringComparison.OrdinalIgnoreCase) || Ip.TryParse(target, out var t) && c.ResolvedIp == t) && (ok == null || c.Ok == ok));
         public string RouteVia(string router, string dst)
         {
             var r = RouterSystem.Lookup(Net, Net.Node(router), Ip.Parse(dst));

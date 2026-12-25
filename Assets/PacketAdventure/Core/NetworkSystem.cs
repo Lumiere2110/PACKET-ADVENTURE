@@ -48,7 +48,30 @@ namespace PacketAdventure.Net
         internal readonly Dictionary<int, Action<Packet, StepRecord>> IcmpWait = new Dictionary<int, Action<Packet, StepRecord>>();
         internal readonly List<TcpConnection> Tcp = new List<TcpConnection>();
         internal int NextPort = 49152, NextNat = 40000;
-        internal int NewPort() { var p = NextPort++; if (NextPort > 65000) NextPort = 49152; return p; }
+        internal int NewPort()
+        {
+            for (var tries = 0; tries < 15849; tries++)
+            {
+                var p = NextPort++;
+                if (NextPort > 65000) NextPort = 49152;
+                if (!Udp.ContainsKey(p) && !IcmpWait.ContainsKey(p) && !Tcp.Any(t => t.State != "CLOSED" && t.LocalPort == p)) return p;
+            }
+            var fallback = NextPort++;
+            if (NextPort > 65000) NextPort = 49152;
+            return fallback;
+        }
+        internal int NewNatPort(Proto proto)
+        {
+            for (var tries = 0; tries < 25001; tries++)
+            {
+                var p = NextNat++;
+                if (NextNat > 65000) NextNat = 40000;
+                if (!NatTable.Any(e => e.Proto == proto && e.PublicPort == p)) return p;
+            }
+            var fallback = NextNat++;
+            if (NextNat > 65000) NextNat = 40000;
+            return fallback;
+        }
     }
 
     public sealed class Link
@@ -152,7 +175,20 @@ namespace PacketAdventure.Net
             {
                 n.ArpTable.Clear();
                 n.Flows.Clear();
-                n.MacTable.RemoveAll(m => { var l = LinkAt(n, m.Port); return l == null || !l.Up; });
+                n.MacTable.RemoveAll(m =>
+                {
+                    if (m.Port < 0 || m.Port >= n.Spec.ports.Count) return true;
+                    var l = LinkAt(n, m.Port);
+                    if (l == null || !l.Up) return true;
+                    var p = n.Spec.ports[m.Port];
+                    return !p.trunk && p.vlan != m.Vlan;
+                });
+                if (!n.Spec.nat || n.Spec.natPort < 0 || n.Spec.natPort >= n.Spec.ports.Count) n.NatTable.Clear();
+                else
+                {
+                    var outside = IpLayer.PortIp(n, n.Spec.natPort);
+                    n.NatTable.RemoveAll(e => e.PublicIp != outside || outside == 0);
+                }
             }
         }
 
@@ -369,14 +405,17 @@ namespace PacketAdventure.Net
                 if (frame.Vlan != 0 && frame.Vlan != pin.vlan) { rec.Add("アクセスポートに別のVLANタグ付きフレームが届いたので破棄", Verdict.Drop); return; }
                 vlan = pin.vlan;
             }
-            var known = node.MacTable.Find(m => m.Mac == frame.Src && m.Vlan == vlan);
-            if (known == null || known.Port != port)
+            if (!string.IsNullOrEmpty(frame.Src) && frame.Src != Frame.BroadcastMac)
             {
-                if (known != null) node.MacTable.Remove(known);
-                node.MacTable.Add(new MacEntry { Mac = frame.Src, Port = port, Vlan = vlan, Time = net.Now });
-                rec.Add("送信元MAC " + frame.Src + " を「" + pin.name + "」として学習（VLAN " + vlan + "）");
+                var known = node.MacTable.Find(m => m.Mac == frame.Src && m.Vlan == vlan);
+                if (known == null || known.Port != port)
+                {
+                    if (known != null) node.MacTable.Remove(known);
+                    node.MacTable.Add(new MacEntry { Mac = frame.Src, Port = port, Vlan = vlan, Time = net.Now });
+                    rec.Add("送信元MAC " + frame.Src + " を「" + pin.name + "」として学習（VLAN " + vlan + "）");
+                }
+                else known.Time = net.Now;
             }
-            else known.Time = net.Now;
 
             if (frame.Dst == Frame.BroadcastMac)
             {
@@ -385,6 +424,11 @@ namespace PacketAdventure.Net
                 return;
             }
             var entry = node.MacTable.Find(m => m.Mac == frame.Dst && m.Vlan == vlan);
+            if (entry != null && (entry.Port < 0 || entry.Port >= spec.ports.Count || (!spec.ports[entry.Port].trunk && spec.ports[entry.Port].vlan != vlan)))
+            {
+                node.MacTable.Remove(entry);
+                entry = null;
+            }
             if (entry == null)
             {
                 rec.Add("宛先MAC " + frame.Dst + " は表に無い → 受信ポート以外の全ポートへ転送（フラッディング）", Verdict.Flood);

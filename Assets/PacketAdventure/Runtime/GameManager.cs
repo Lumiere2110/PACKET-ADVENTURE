@@ -23,11 +23,16 @@ namespace PacketAdventure.Game
         public static void Save(Progress p)
         {
             if (Disabled) return;
-            var json = JsonUtility.ToJson(p);
-            if (Web) { PlayerPrefs.SetString(Key, json); PlayerPrefs.Save(); return; }
-            var tmp = Path + ".tmp";
-            System.IO.File.WriteAllText(tmp, json);
-            if (System.IO.File.Exists(Path)) System.IO.File.Replace(tmp, Path, Path + ".bak"); else System.IO.File.Move(tmp, Path);
+            try
+            {
+                var json = JsonUtility.ToJson(p);
+                if (Web) { PlayerPrefs.SetString(Key, json); PlayerPrefs.Save(); return; }
+                System.IO.Directory.CreateDirectory(Application.persistentDataPath);
+                var tmp = Path + ".tmp";
+                System.IO.File.WriteAllText(tmp, json);
+                if (System.IO.File.Exists(Path)) System.IO.File.Replace(tmp, Path, Path + ".bak"); else System.IO.File.Move(tmp, Path);
+            }
+            catch (Exception e) { Debug.LogWarning("[PA] セーブに失敗: " + e.Message); }
         }
 
         public static Progress Load()
@@ -122,6 +127,8 @@ namespace PacketAdventure.Game
         private void Adopt(Progress p)
         {
             Progress = p;
+            PacketCam = false; pendingEvaluate = false; ClearScan();
+            CityObs.Resume(); CityObs.ClearPulses(); CityObs.SpeedIndex = 1;
             if (p.city.devices.Count > 0) CityNet.Load(p.city);
             Missions = new MissionSystem(p, CityNet);
             if (p.city.devices.Count == 0) Missions.RestoreCity();
@@ -133,29 +140,33 @@ namespace PacketAdventure.Game
             Player.MoveLevel = p.move;
             foreach (var kv in City.Data) kv.Value.gameObject.SetActive(!p.fragments.Contains(kv.Key));
             Dress(); RefreshGates(); CityObs.Refresh();
-            CityNet.CommFinished -= OnComm; CityNet.CommFinished += OnComm;
-            Bench.Net.CommFinished -= OnComm; Bench.Net.CommFinished += OnComm;
+            CityNet.CommFinished -= OnCityComm; CityNet.CommFinished += OnCityComm;
+            Bench.Net.CommFinished -= OnBenchComm; Bench.Net.CommFinished += OnBenchComm;
             if (p.hasPosition) { Player.Teleport(new Vector3(p.x, p.y + 0.1f, p.z)); } else Respawn();
         }
 
         public void GoTitle()
         {
-            Mode = Mode.Title; Ui.CloseModal(); Bench.Show(false); Cam.enabled = false; Ui.ShowTitle();
+            Mode = Mode.Title; Ui.CloseModal(); Bench.Show(false); Cam.enabled = false;
+            CityObs.Suspended = true; Player.Frozen = true; lockedFor = 0; PacketCam = false; ClearScan(); Lock(false);
+            Ui.ShowTitle();
             Save();
         }
-        public void NewGame() { var keep = Progress; Adopt(new Progress { volume = keep.volume, sensitivity = keep.sensitivity, build = keep.build }); StartCity(); Ui.Welcome(); }
+        public void NewGame() { var keep = Progress; DevicePanel.ResetMemory(); Ui.ResetState(); Adopt(new Progress { volume = keep.volume, sensitivity = keep.sensitivity, build = keep.build }); StartCity(); Ui.Welcome(); }
         public void StartCity()
         {
-            Mode = Mode.City; Bench.Show(false); Cam.enabled = true; Cam.Snap(); Ui.HideTitle(); Ui.CloseModal();
+            Mode = Mode.City; Bench.Show(false); Cam.enabled = true; Cam.Snap(); CityObs.Suspended = false; lockedFor = 0;
+            Ui.ClearToasts(); Ui.HideTitle(); Ui.CloseModal();
             Camera.fieldOfView = 58; Area = "";
             Lock(true);
         }
         public void StartBench(bool build, Presets.Preset preset = null)
         {
-            Mode = Mode.Bench; Cam.enabled = false; Ui.HideTitle(); Ui.CloseModal(); PacketCam = false; CityObs.Resume();
+            Mode = Mode.Bench; Cam.enabled = false; CityObs.Suspended = true; Player.Frozen = true; lockedFor = 0;
+            Ui.ClearToasts(); Ui.HideTitle(); Ui.CloseModal(); PacketCam = false; ClearScan();
             Lock(false);
             Bench.Open(build ? Progress.build : (preset ?? Presets.All[0]).Make(), build, preset ?? (build ? null : Presets.All[0]));
-            Bench.Show(true); Ui.ShowBench();
+            Bench.Show(true); Ui.ShowBench(); Bench.View();
         }
 
         private float lockedFor;
@@ -185,7 +196,12 @@ namespace PacketAdventure.Game
             if (!Progress.hasPosition) a = "plaza";
             Warp(a);
         }
-        public void Warp(string area) { Player.Teleport(CityBuilder.Center(area) + new Vector3(0, 0.3f, -11)); Player.transform.rotation = Quaternion.identity; Cam.Yaw = 0; Cam.Pitch = 14; Cam.Snap(); }
+        public void Warp(string area)
+        {
+            var offset = area == "manage" ? new Vector3(-4.5f, 0.3f, -10.5f) : area == "external" ? new Vector3(0, 0.3f, -14.5f) : new Vector3(0, 0.3f, -11);
+            Player.Teleport(CityBuilder.Center(area) + offset);
+            Player.transform.rotation = Quaternion.identity; Cam.Yaw = 0; Cam.Pitch = 14; Cam.Snap();
+        }
 
         public void Dress()
         {
@@ -207,6 +223,8 @@ namespace PacketAdventure.Game
 
         // ───────── 出来事 ─────────
 
+        private void OnCityComm(Comm c) { if (Mode == Mode.City) OnComm(c); }
+        private void OnBenchComm(Comm c) { if (Mode == Mode.Bench) OnComm(c); }
         private void OnComm(Comm c)
         {
             Ui.OnCommFinished(c);
@@ -237,7 +255,7 @@ namespace PacketAdventure.Game
         {
             if (Mode != Mode.City) return;
             Missions.Context.Seen.Add(id); if (tab != null) Missions.Context.Seen.Add(id + ":" + tab);
-            if (!Progress.seen.Contains(id)) { Progress.seen.Add(id); Learn(Pedia.ForKind(CityNet.Node(id).Kind)); }
+            if (!Progress.seen.Contains(id)) { Progress.seen.Add(id); var node = CityNet.Node(id); if (node != null) Learn(Pedia.ForKind(node.Kind)); }
             pendingEvaluate = true;
         }
 
@@ -276,7 +294,9 @@ namespace PacketAdventure.Game
             Ui.Talk(n);
         }
 
-        public void Accept(Mission m) { Obs.Resume(); PacketCam = false; Missions.Start(m); Sfx.Play("get"); Ui.Toast("ミッション開始：" + m.Title, "gold"); }
+        public void Accept(Mission m) { CityObs.Resume(); CityObs.ClearPulses(); PacketCam = false; Ui.HideObserve(); Missions.Start(m); Sfx.Play("get"); Ui.Toast("ミッション開始：" + m.Title, "gold"); }
+        public void Abandon() { CityObs.Resume(); CityObs.ClearPulses(); PacketCam = false; Ui.HideObserve(); Missions.Abandon(); }
+        public void TogglePacketCam() { PacketCam = !PacketCam; Ui.Toast(PacketCam ? "パケット追跡カメラ：オン" : "パケット追跡カメラ：オフ", "info"); }
 
         // ───────── 毎フレーム ─────────
 
@@ -284,11 +304,16 @@ namespace PacketAdventure.Game
         {
             var kb = Keyboard.current; var mouse = Mouse.current;
             foreach (var pr in CityNet.SeenProtocols) if (Mode == Mode.City && !Progress.pedia.Contains(Pedia.ForProtocol(pr))) { Learn(Pedia.ForProtocol(pr)); break; }
-            if (Mode == Mode.Title) { TitleCamera(); return; }
+            if (Mode == Mode.Title) { if (kb != null && kb.escapeKey.wasPressedThisFrame && Ui.ModalOpen) Ui.CloseModal(); TitleCamera(); return; }
             Progress.playSeconds += Time.deltaTime;
             var typing = Ui.Typing;
             if (kb != null && !typing) ObservationKeys(kb);
-            if (Mode == Mode.Bench) { Bench.Tick(typing); if (kb != null && kb.escapeKey.wasPressedThisFrame) { if (Ui.ModalOpen) Ui.CloseModal(); else Ui.OpenMenu("設定"); } return; }
+            if (Mode == Mode.Bench)
+            {
+                Bench.Tick(typing);
+                if (kb != null && kb.escapeKey.wasPressedThisFrame) { if (Ui.ModalOpen) Ui.CloseModal(); else if (typing) Ui.BlurInput(); else Ui.OpenMenu("設定"); }
+                return;
+            }
 
             // ブラウザは Esc をマウスの解放に使い、ゲームにはキーが届かない。しばらく固定されていたマウスが外れたら Esc とみなす
             var locked = MouseLocked;
@@ -296,7 +321,7 @@ namespace PacketAdventure.Game
             lockedFor = locked ? lockedFor + Time.unscaledDeltaTime : 0;
 
             // カーソル：操作画面を開いている間だけ出す
-            if (wantLock && !Ui.ModalOpen && !MouseLocked && mouse != null && mouse.leftButton.wasPressedThisFrame) Lock(true);
+            if (wantLock && !Ui.ModalOpen && !MouseLocked && mouse != null && mouse.leftButton.wasPressedThisFrame && !Ui.PointerOverButton(mouse.position.ReadValue())) Lock(true);
             Player.Frozen = Ui.ModalOpen; Cam.Frozen = Ui.ModalOpen;
             Obs.Chase = PacketCam;
             var lead = PacketCam && Obs.Active ? Obs.Leading : null;
@@ -304,10 +329,10 @@ namespace PacketAdventure.Game
             if (at.HasValue) Cam.Focus = at + Vector3.up; else if (!PacketCam || !Obs.Active) Cam.Focus = null;
 
             FindNear();
-            if (kb != null && !typing)
+            if (kb != null && kb.escapeKey.wasPressedThisFrame) { if (Ui.ModalOpen) Ui.CloseModal(); else Ui.OpenMenu("設定"); }
+            else if (kb != null && !typing)
             {
-                if (kb.escapeKey.wasPressedThisFrame) { if (Ui.ModalOpen) Ui.CloseModal(); else Ui.OpenMenu("設定"); }
-                else if (kb.tabKey.wasPressedThisFrame) { if (Ui.ModalOpen) Ui.CloseModal(); else Ui.OpenMenu("ミッション"); }
+                if (kb.tabKey.wasPressedThisFrame) { if (Ui.ModalOpen) Ui.CloseModal(); else Ui.OpenMenu("ミッション"); }
                 else if (!Ui.ModalOpen)
                 {
                     if (kb.eKey.wasPressedThisFrame && Near != null) Use(Near);
@@ -315,14 +340,17 @@ namespace PacketAdventure.Game
                     if (kb.qKey.wasPressedThisFrame && Missions.Current?.Quiz != null) Ui.OpenQuiz(Missions.Current.Quiz(Missions.Context));
                 }
             }
-            if (ScanUntil > 0 && Time.time > ScanUntil) { ScanUntil = 0; Scanned.Clear(); CityObs.Highlight(false); }
-            if (scanRing != null) { scanAge += Time.deltaTime; var r = scanAge * 55; scanRing.transform.localScale = Vector3.one * r; if (r > ScanRange) { Destroy(scanRing); scanRing = null; } }
+            if (ScanUntil > 0 && Time.time > ScanUntil) ClearScan();
+            if (scanRing != null) { scanAge += Time.deltaTime; var r = scanAge * 55; scanRing.transform.localScale = Vector3.one * r; if (r > ScanRange) DestroyScanRing(); }
 
             if (pendingEvaluate) { pendingEvaluate = false; Missions.Evaluate(); }
             autosave += Time.deltaTime; if (autosave > 20) { autosave = 0; Save(); }
 
-            var here = PacketAdventure.Content.City.Areas.OrderBy(a => (CityBuilder.Center(a.Id) - Player.transform.position).sqrMagnitude).First().Id;
-            if (here != Area && (CityBuilder.Center(here) - Player.transform.position).magnitude < 40) { Area = here; Ui.EnterArea(PacketAdventure.Content.City.Area(here)); }
+            if (!Ui.ModalOpen)
+            {
+                var here = PacketAdventure.Content.City.Areas.OrderBy(a => (CityBuilder.Center(a.Id) - Player.transform.position).sqrMagnitude).First().Id;
+                if (here != Area && (CityBuilder.Center(here) - Player.transform.position).magnitude < 40) { Area = here; Ui.EnterArea(PacketAdventure.Content.City.Area(here)); }
+            }
         }
 
         private void ObservationKeys(Keyboard kb)
@@ -332,7 +360,7 @@ namespace PacketAdventure.Game
             if (kb.nKey.wasPressedThisFrame) Obs.Step();
             if (kb.oKey.wasPressedThisFrame) { Obs.CycleSpeed(MaxSpeed); }
             if (kb.lKey.wasPressedThisFrame && Obs.Active) Obs.SkipToEnd();
-            if (kb.vKey.wasPressedThisFrame && Mode == Mode.City) { PacketCam = !PacketCam; Ui.Toast(PacketCam ? "パケット追跡カメラ：オン" : "パケット追跡カメラ：オフ", "info"); }
+            if (kb.vKey.wasPressedThisFrame && Mode == Mode.City) TogglePacketCam();
         }
 
         private void FindNear()
@@ -367,6 +395,15 @@ namespace PacketAdventure.Game
             Save();
         }
 
+        private void DestroyScanRing()
+        {
+            if (scanRing == null) return;
+            var mf = scanRing.GetComponent<MeshFilter>();
+            if (mf != null && mf.sharedMesh != null) Destroy(mf.sharedMesh);
+            Destroy(scanRing); scanRing = null;
+        }
+        private void ClearScan() { ScanUntil = 0; Scanned.Clear(); if (CityObs != null) CityObs.Highlight(false); DestroyScanRing(); }
+
         public void Scan()
         {
             Sfx.Play("scan");
@@ -377,7 +414,7 @@ namespace PacketAdventure.Game
             ScanUntil = Time.time + 9;
             CityObs.Highlight(true);
             Missions.Context.Scans++; pendingEvaluate = true;
-            if (scanRing != null) Destroy(scanRing);
+            DestroyScanRing();
             var k = new MeshKit(); k.Ring(Art.Holo(Art.Hex(0x6FE8FF), 0.7f), Vector3.zero, 1, 0.012f, 96, 3); scanRing = k.Build(null, "スキャン", false); scanRing.transform.position = p + Vector3.up * 0.4f; scanAge = 0;
         }
 

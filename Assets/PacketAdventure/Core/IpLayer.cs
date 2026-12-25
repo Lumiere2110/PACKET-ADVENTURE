@@ -21,7 +21,7 @@ namespace PacketAdventure.Net
 
             var p = frame.Ip;
             if (spec.IsRouter) { RouterSystem.Receive(net, node, port, frame, rec); return; }
-            if (p.Dst != Ip.Broadcast && !Owns(node, p.Dst))
+            if (p.Dst != Ip.Broadcast && !IsSubnetBroadcast(node, port, p.Dst) && !Owns(node, p.Dst))
             {
                 rec.Add("宛先IP " + Ip.Text(p.Dst) + " は自分ではないので破棄（端末は中継しない）", Verdict.Drop);
                 return;
@@ -30,7 +30,15 @@ namespace PacketAdventure.Net
         }
 
         public static bool Owns(Node node, uint ip) => node.Spec.ports.Any(p => p.enabled && Ip.TryParse(p.ip, out var x) && x == ip);
-        public static uint PortIp(Node node, int port) => Ip.TryParse(node.Spec.ports[port].ip, out var x) ? x : 0;
+        public static uint PortIp(Node node, int port) => port >= 0 && port < node.Spec.ports.Count && Ip.TryParse(node.Spec.ports[port].ip, out var x) ? x : 0;
+        internal static bool IsSubnetBroadcast(Node node, int port, uint ip)
+        {
+            if (port < 0 || port >= node.Spec.ports.Count) return false;
+            var ps = node.Spec.ports[port];
+            if (ps.prefix < 1 || ps.prefix > 30 || !Ip.TryParse(ps.ip, out var own)) return false;
+            var mask = Ip.Mask(ps.prefix);
+            return ip == ((own & mask) | ~mask);
+        }
 
         private static void ReceiveArp(NetworkSystem net, Node node, int port, Frame frame, StepRecord rec)
         {
@@ -38,7 +46,7 @@ namespace PacketAdventure.Net
             var mine = PortIp(node, port);
             if (a.Reply)
             {
-                Learn(node, a.SenderIp, a.SenderMac, port);
+                if (a.SenderIp != 0 && !string.IsNullOrEmpty(a.SenderMac)) Learn(node, a.SenderIp, a.SenderMac, port);
                 rec.Add("ARP応答を受信：" + Ip.Text(a.SenderIp) + " のMACは " + a.SenderMac + " と記録", Verdict.Info);
                 if (node.ArpWait.TryGetValue(a.SenderIp, out var waiting))
                 {
@@ -53,7 +61,7 @@ namespace PacketAdventure.Net
                 rec.Add("ARP要求の " + Ip.Text(a.TargetIp) + " は自分ではないので無視", Verdict.Discard);
                 return;
             }
-            Learn(node, a.SenderIp, a.SenderMac, port);
+            if (a.SenderIp != 0 && !string.IsNullOrEmpty(a.SenderMac)) Learn(node, a.SenderIp, a.SenderMac, port);
             var reply = new Frame
             {
                 Src = node.Spec.Mac(port), Dst = a.SenderMac, CommId = frame.CommId,
@@ -77,8 +85,24 @@ namespace PacketAdventure.Net
             void Error(string why) { rec.Add("送信できない：" + why, Verdict.Drop); onError?.Invoke(why); }
             if (!spec.power) { Error(node.Name + "の電源が切れている"); return false; }
             var own = PortIp(node, 0);
+            if (Ip.InCidr(p.Dst, "127.0.0.0/8") || (own != 0 && p.Dst == own))
+            {
+                p.Src = Ip.InCidr(p.Dst, "127.0.0.0/8") ? p.Dst : own;
+                var copy = p.Copy();
+                rec.Add(p.Summary + " を自分自身（ループバック）へ送信", Verdict.Send);
+                net.After(0.5, () =>
+                {
+                    if (!spec.power) return;
+                    var f = new Frame { Src = spec.Mac(0), Dst = spec.Mac(0), Ip = copy, CommId = commId };
+                    var r = net.Begin(node, f, commId, "lo");
+                    Deliver(net, node, copy, commId, r);
+                    net.End(node, r);
+                });
+                return true;
+            }
             if (p.Dst == Ip.Broadcast)
             {
+                if (p.Src == 0) p.Src = own;
                 var f = new Frame { Src = spec.Mac(0), Dst = Frame.BroadcastMac, Ip = p, CommId = commId };
                 var e = net.Transmit(node, 0, f);
                 if (e != null) { Error(e); return false; }
@@ -87,6 +111,14 @@ namespace PacketAdventure.Net
             }
             if (own == 0) { Error("自分のIPアドレスが設定されていない"); return false; }
             p.Src = own;
+            if (IsSubnetBroadcast(node, 0, p.Dst))
+            {
+                var f = new Frame { Src = spec.Mac(0), Dst = Frame.BroadcastMac, Ip = p, CommId = commId };
+                var e = net.Transmit(node, 0, f);
+                if (e != null) { Error(e); return false; }
+                rec.Add(p.Summary + " をLAN全体へブロードキャスト（" + Ip.Text(p.Dst) + "）", Verdict.Send);
+                return true;
+            }
             var prefix = spec.ports[0].prefix;
             uint next;
             if (Ip.Same(own, p.Dst, prefix))
@@ -108,6 +140,7 @@ namespace PacketAdventure.Net
         {
             void Send(string mac)
             {
+                if (mac == null) { onError?.Invoke(Ip.Text(next) + " からARP応答が無い"); return; }
                 var err = net.Transmit(node, port, new Frame { Src = node.Spec.Mac(port), Dst = mac, Ip = p, CommId = commId });
                 if (err != null)
                 {
@@ -144,7 +177,15 @@ namespace PacketAdventure.Net
                 if (tries++ < 5)
                 {
                     r.Add("ARPの返事が無いので、もう一度聞く（" + tries + "回目）", Verdict.Send);
-                    net.Transmit(node, port, req);
+                    var err = net.Transmit(node, port, req);
+                    if (err != null)
+                    {
+                        node.ArpWait.Remove(next);
+                        r.Add("送信できない：" + err, Verdict.Drop);
+                        net.End(node, r);
+                        foreach (var cb in waiting) cb(null);
+                        return;
+                    }
                     net.End(node, r);
                     net.After(400, Retry);
                     return;
@@ -152,7 +193,7 @@ namespace PacketAdventure.Net
                 node.ArpWait.Remove(next);
                 r.Add(Ip.Text(next) + " からARP応答が無い（その機器がいない・つながっていない）", Verdict.Drop);
                 net.End(node, r);
-                onError?.Invoke(Ip.Text(next) + " からARP応答が無い");
+                foreach (var cb in waiting) cb(null);
             }
             net.After(400, Retry);
             return true;
@@ -167,11 +208,13 @@ namespace PacketAdventure.Net
                 if (node.Spec.IsRouter) RouterSystem.Originate(net, node, r, commId, rec, p.Dst);
                 else HostSend(net, node, r, commId, rec);
             }
+            var isBroadcast = p.Dst == Ip.Broadcast || IsSubnetBroadcast(node, 0, p.Dst);
             switch (p.Proto)
             {
                 case Proto.Icmp:
                     if (p.Icmp == IcmpType.EchoRequest)
                     {
+                        if (p.Src == 0) { rec.Add("送信元IPが無いエコー要求なので無視", Verdict.Discard); return; }
                         rec.Add("ping（エコー要求）を受信 → エコー応答を返す", Verdict.Reply);
                         Reply(new Packet { Proto = Proto.Icmp, Icmp = IcmpType.EchoReply, IcmpId = p.IcmpId, IcmpSeq = p.IcmpSeq, DataLen = p.DataLen });
                         if (rec.Verdict != Verdict.Drop) rec.Verdict = Verdict.Reply;
@@ -181,7 +224,8 @@ namespace PacketAdventure.Net
                     rec.Add(p.Summary + " を " + Ip.Text(p.Src) + " から受信", Verdict.Deliver);
                     if (p.IsIcmpError && p.Original != null && p.Original.Proto == Proto.Tcp)
                     {
-                        foreach (var t in node.Tcp.ToList()) if (t.LocalPort == id) t.Abort(rec, p.Summary);
+                        foreach (var t in node.Tcp.ToList())
+                            if (t.LocalPort == id && t.RemoteIp == p.Original.Dst && t.RemotePort == p.Original.DPort) t.Abort(rec, p.Summary);
                     }
                     else if (p.IsIcmpError && p.Original != null && p.Original.Proto == Proto.Udp)
                     {
@@ -192,11 +236,12 @@ namespace PacketAdventure.Net
                 case Proto.Udp:
                     if (node.Udp.TryGetValue(p.DPort, out var handler)) { handler(p, rec); return; }
                     if (ServerSystem.ReceiveUdp(net, node, p, commId, rec, Reply)) return;
-                    if (p.Dst == Ip.Broadcast) { rec.Add("自分には関係のないブロードキャストなので無視", Verdict.Discard); return; }
+                    if (isBroadcast) { rec.Add("自分には関係のないブロードキャストなので無視", Verdict.Discard); return; }
                     rec.Add("UDPポート " + p.DPort + " で待っているサービスが無い → 到達不能を通知", Verdict.Drop);
                     Reply(new Packet { Proto = Proto.Icmp, Icmp = IcmpType.PortUnreachable, Original = p.Copy() });
                     return;
                 case Proto.Tcp:
+                    if (isBroadcast) { rec.Add("ブロードキャスト宛てのTCPは受け付けない", Verdict.Discard); return; }
                     if (node.Spec.IsRouter) { rec.Add("この機器はTCPサービスを提供していない", Verdict.Drop); return; }
                     TcpSystem.Receive(net, node, p, commId, rec);
                     return;
@@ -225,22 +270,31 @@ namespace PacketAdventure.Net
                 var v = new RouteView { Dest = Ip.Text(n) + "/" + prefix, Net = n, Prefix = prefix, Metric = r.metric, Port = -1 };
                 if (Ip.TryParse(r.via, out v.Via))
                 {
-                    var c = connected.FirstOrDefault(x => Ip.Same(x.Net, v.Via, x.Prefix));
-                    if (c != null) { v.Port = c.Port; v.Usable = c.Usable; }
+                    var c = connected
+                        .Where(x => Ip.Same(x.Net, v.Via, x.Prefix))
+                        .OrderByDescending(x => x.Prefix)
+                        .ThenByDescending(x => x.Usable)
+                        .FirstOrDefault();
+                    if (c != null)
+                    {
+                        v.Port = c.Port;
+                        v.Usable = c.Usable && v.Via != IpLayer.PortIp(node, c.Port);
+                    }
                 }
                 list.Add(v);
             }
             return list;
         }
 
-        /// <summary>最長一致（ロンゲストマッチ）で経路を選ぶ。同じ長さならメトリックが小さい方。</summary>
+        /// <summary>最長一致（ロンゲストマッチ）で経路を選ぶ。同じ長さなら直結を優先し、次にメトリックが小さい方。</summary>
         public static RouteView Lookup(NetworkSystem net, Node node, uint dst)
         {
             RouteView best = null;
             foreach (var r in Table(net, node))
             {
                 if (!r.Usable || !Ip.Same(r.Net, dst, r.Prefix)) continue;
-                if (best == null || r.Prefix > best.Prefix || (r.Prefix == best.Prefix && r.Metric < best.Metric)) best = r;
+                if (best == null || r.Prefix > best.Prefix ||
+                    (r.Prefix == best.Prefix && (r.Connected != best.Connected ? r.Connected : r.Metric < best.Metric))) best = r;
             }
             return best;
         }
@@ -248,15 +302,16 @@ namespace PacketAdventure.Net
         internal static void Receive(NetworkSystem net, Node node, int port, Frame frame, StepRecord rec)
         {
             var p = frame.Ip;
-            if (p.Dst == Ip.Broadcast) { rec.Add("ルーターはブロードキャストを他のネットワークへ中継しない", Verdict.Discard); return; }
+            if (p.Dst == Ip.Broadcast || IpLayer.IsSubnetBroadcast(node, port, p.Dst)) { rec.Add("ルーターはブロードキャストを他のネットワークへ中継しない", Verdict.Discard); return; }
+            if (Ip.InCidr(p.Dst, "127.0.0.0/8")) { rec.Add("ループバック宛てのパケットは中継できないので破棄", Verdict.Drop); return; }
             var spec = node.Spec;
-            if (node.Kind == DeviceKind.Firewall && !IpLayer.Owns(node, p.Dst) && !FirewallSystem.Check(net, node, p, rec)) return;
             if (spec.nat && port == spec.natPort) NatSystem.Inbound(node, p, rec);
             if (IpLayer.Owns(node, p.Dst)) { IpLayer.Deliver(net, node, p, frame.CommId, rec); return; }
+            if (node.Kind == DeviceKind.Firewall && !FirewallSystem.Check(net, node, p, rec)) return;
 
             if (p.Ttl <= 1)
             {
-                rec.Add("TTLが 1 → これ以上中継できない。破棄して送信元へ「時間超過」を通知", Verdict.Drop);
+                rec.Add("TTLが " + p.Ttl + " → これ以上中継できない。破棄して送信元へ「時間超過」を通知", Verdict.Drop);
                 Error(net, node, p, IcmpType.TimeExceeded, frame.CommId, rec);
                 return;
             }
@@ -266,6 +321,11 @@ namespace PacketAdventure.Net
             {
                 rec.Add("ルーティングテーブルに " + Ip.Text(p.Dst) + " への経路が無い → 破棄", Verdict.Drop);
                 Error(net, node, p, IcmpType.NetUnreachable, frame.CommId, rec);
+                return;
+            }
+            if (route.Connected && route.Prefix >= 1 && route.Prefix <= 30 && p.Dst == (route.Net | ~Ip.Mask(route.Prefix)))
+            {
+                rec.Add("ルーターはブロードキャストを他のネットワークへ中継しない", Verdict.Discard);
                 return;
             }
             Describe(rec, p, route);
@@ -300,7 +360,7 @@ namespace PacketAdventure.Net
 
         private static void Error(NetworkSystem net, Node node, Packet p, IcmpType type, int commId, StepRecord rec)
         {
-            if (p.IsIcmpError || p.Src == 0) return;   // エラー通知に対するエラー通知は送らない（無限に続くため）
+            if (p.IsIcmpError || p.Src == 0 || p.Dst == Ip.Broadcast) return;   // エラー通知やブロードキャストに対するエラー通知は送らない
             Originate(net, node, new Packet { Dst = p.Src, Proto = Proto.Icmp, Icmp = type, Original = p.Copy() }, commId, rec);
             rec.Verdict = Verdict.Drop;
         }
@@ -319,18 +379,33 @@ namespace PacketAdventure.Net
                 {
                     rec.Add("静的NAT：送信元 " + Ip.Text(pri) + " を " + Ip.Text(pub) + " に書き換え");
                     p.Src = pub;
+                    if (p.Original != null && p.Original.Dst == pri) p.Original.Dst = pub;
                     return;
                 }
             if (!Ip.IsPrivate(p.Src)) return;
             var outside = IpLayer.PortIp(node, node.Spec.natPort);
-            if (p.IsIcmpError) { p.Src = outside; return; }
+            if (outside == 0) return;
+            if (p.IsIcmpError)
+            {
+                p.Src = outside;
+                if (p.Original != null)
+                    foreach (var s in node.Spec.staticNat)
+                        if (Ip.TryParse(s.privateIp, out var pri) && Ip.TryParse(s.publicIp, out var pub) && pri == p.Original.Dst) { p.Original.Dst = pub; break; }
+                return;
+            }
             var key = KeyPort(p);
-            var e = node.NatTable.Find(n => n.Proto == p.Proto && n.PrivateIp == p.Src && n.PrivatePort == key);
+            var dstPort = DstPort(p);
+            var e = node.NatTable.Find(n => n.Proto == p.Proto && n.PrivateIp == p.Src && n.PrivatePort == key && n.PublicIp == outside && n.RemoteIp == p.Dst && (p.Proto == Proto.Icmp || n.RemotePort == dstPort));
             if (e == null)
             {
-                e = new NatEntry { Proto = p.Proto, PrivateIp = p.Src, PrivatePort = key, PublicIp = outside, PublicPort = node.NextNat++, RemoteIp = p.Dst, RemotePort = DstPort(p) };
+                e = new NatEntry { Proto = p.Proto, PrivateIp = p.Src, PrivatePort = key, PublicIp = outside, PublicPort = node.NewNatPort(p.Proto), RemoteIp = p.Dst, RemotePort = dstPort };
                 node.NatTable.Add(e);
                 if (node.NatTable.Count > 40) node.NatTable.RemoveAt(0);
+            }
+            else
+            {
+                node.NatTable.Remove(e);
+                node.NatTable.Add(e);
             }
             rec.Add("NAT：送信元 " + Ip.Text(p.Src) + ":" + key + " を " + Ip.Text(outside) + ":" + e.PublicPort + " に書き換えて記録");
             p.Src = outside;
@@ -347,12 +422,17 @@ namespace PacketAdventure.Net
                     if (p.Original != null && p.Original.Src == pub) p.Original.Src = pri;
                     return;
                 }
-            if (p.Dst != IpLayer.PortIp(node, node.Spec.natPort)) return;
+            var outside = IpLayer.PortIp(node, node.Spec.natPort);
+            if (outside == 0 || p.Dst != outside) return;
             var o = p.IsIcmpError ? p.Original : null;
             var proto = o?.Proto ?? p.Proto;
             var port = o != null ? KeyPort(o) : DstPort(p);
-            var e = node.NatTable.Find(n => n.Proto == proto && n.PublicPort == port);
+            var e = node.NatTable.Find(n => n.Proto == proto && n.PublicIp == outside && n.PublicPort == port && (o != null
+                ? n.RemoteIp == o.Dst && (o.Proto == Proto.Icmp || n.RemotePort == DstPort(o))
+                : n.RemoteIp == p.Src && (p.Proto == Proto.Icmp || n.RemotePort == p.SPort)));
             if (e == null) return;
+            node.NatTable.Remove(e);
+            node.NatTable.Add(e);
             rec.Add("NAT：変換表を見て、宛先 " + Ip.Text(p.Dst) + ":" + port + " を " + Ip.Text(e.PrivateIp) + ":" + e.PrivatePort + " に戻す");
             p.Dst = e.PrivateIp;
             if (o != null)
@@ -371,11 +451,13 @@ namespace PacketAdventure.Net
         /// <summary>一致したルールの番号（0始まり）。どれにも一致しなければ -1（暗黙の拒否）。</summary>
         public static int Match(IList<RuleSpec> rules, Packet p)
         {
+            var protoName = p.Proto.ToString().ToLowerInvariant();
             for (var i = 0; i < rules.Count; i++)
             {
                 var r = rules[i];
                 if (!Ip.InCidr(p.Src, r.src) || !Ip.InCidr(p.Dst, r.dst)) continue;
-                if (r.proto != "any" && r.proto != p.Proto.ToString().ToLowerInvariant()) continue;
+                var rp = (r.proto ?? "any").Trim().ToLowerInvariant();
+                if (rp != "any" && rp != protoName) continue;
                 if (r.port > 0 && (p.Proto == Proto.Icmp || p.DPort != r.port)) continue;
                 return i;
             }
@@ -385,14 +467,29 @@ namespace PacketAdventure.Net
         internal static bool Check(NetworkSystem net, Node node, Packet p, StepRecord rec)
         {
             var q = p.IsIcmpError && p.Original != null ? p.Original : null;
-            var isReply = node.Flows.Any(f => q != null
+            var isNewTcpSyn = p.Proto == Proto.Tcp && (p.Flags & (TcpFlags.Syn | TcpFlags.Ack)) == TcpFlags.Syn;
+            var replyFlow = node.Flows.Find(f => q != null
                 ? f.Proto == q.Proto && f.Src == q.Src && f.Dst == q.Dst && f.SPort == PortA(q) && f.DPort == PortB(q)
                 : f.Proto == p.Proto && f.Src == p.Dst && f.Dst == p.Src && f.SPort == PortB(p) && f.DPort == PortA(p));
-            // SYN だけのパケットは新しい通信なので、必ずルールで調べる
-            if (isReply && (p.Proto != Proto.Tcp || (p.Flags & (TcpFlags.Syn | TcpFlags.Ack)) != TcpFlags.Syn))
+            // SYN だけのパケットや逆向きの ICMP エコー要求は新しい通信なので、必ずルールで調べる
+            var allowAsReply = replyFlow != null && !isNewTcpSyn && (q != null || p.Proto != Proto.Icmp || p.Icmp == IcmpType.EchoReply);
+            if (allowAsReply)
             {
+                node.Flows.Remove(replyFlow);
+                node.Flows.Add(replyFlow);
                 rec.Add("許可済みの通信への返事なので通す（ステートフル検査）");
                 return true;
+            }
+            if (!isNewTcpSyn && q == null && p.Proto != Proto.Icmp)
+            {
+                var fwdFlow = node.Flows.Find(f => f.Proto == p.Proto && f.Src == p.Src && f.Dst == p.Dst && f.SPort == PortA(p) && f.DPort == PortB(p));
+                if (fwdFlow != null)
+                {
+                    node.Flows.Remove(fwdFlow);
+                    node.Flows.Add(fwdFlow);
+                    rec.Add("許可済みの通信なので通す（ステートフル検査）");
+                    return true;
+                }
             }
             var i = Match(node.Spec.rules, p);
             var ok = i >= 0 && node.Spec.rules[i].allow;
@@ -401,7 +498,8 @@ namespace PacketAdventure.Net
             var why = i >= 0 ? "ルール" + (i + 1) + "「" + node.Spec.rules[i] + "」" : "どのルールにも一致しない（暗黙の拒否）";
             if (!ok) { rec.Add("ファイアウォール：" + why + " → 遮断", Verdict.Drop); return false; }
             rec.Add("ファイアウォール：" + why + " → 通過");
-            if (!node.Flows.Any(f => f.Proto == p.Proto && f.Src == p.Src && f.Dst == p.Dst && f.SPort == PortA(p) && f.DPort == PortB(p)))
+            if (!p.IsIcmpError && (p.Proto != Proto.Icmp || p.Icmp == IcmpType.EchoRequest) &&
+                !node.Flows.Any(f => f.Proto == p.Proto && f.Src == p.Src && f.Dst == p.Dst && f.SPort == PortA(p) && f.DPort == PortB(p)))
             {
                 node.Flows.Add(new FlowEntry { Proto = p.Proto, Src = p.Src, Dst = p.Dst, SPort = PortA(p), DPort = PortB(p) });
                 if (node.Flows.Count > 60) node.Flows.RemoveAt(0);

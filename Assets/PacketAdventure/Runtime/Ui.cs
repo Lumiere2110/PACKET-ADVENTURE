@@ -20,6 +20,7 @@ namespace PacketAdventure.Game
         private Label marker;
         private DevicePanel device;
         private StepRecord shown; private Comm shownComm; private float observeUntil; private string observeKey = "";
+        private Action onModalClose;
         public bool ModalOpen => modal != null && modal.childCount > 0;
 
         public void Init(GameManager g)
@@ -64,16 +65,16 @@ namespace PacketAdventure.Game
         {
             if (game == null || game.Mode == Mode.Title) return;
             var city = game.Mode == Mode.City;
-            // 操作画面を開いている間、お知らせは最新の1件だけを画面の下に出す（ボタンに重ねない）
+            // 操作画面を開いている間、お知らせは最新の1件だけを画面の上に出す（操作画面や会話のボタンに重ねない）
             for (var i = 0; i < toasts.childCount; i++) Show(toasts[i], !ModalOpen || i == toasts.childCount - 1);
-            toasts.style.top = ModalOpen ? StyleKeyword.Auto : 66; toasts.style.bottom = ModalOpen ? 14 : StyleKeyword.Auto; toasts.style.right = !city && DockOpen && !ModalOpen ? 528 : 18;
+            toasts.style.top = ModalOpen ? 12 : 66; toasts.style.bottom = StyleKeyword.Auto; toasts.style.right = !city && DockOpen && !ModalOpen ? 528 : 18;
             Show(hud, city && !ModalOpen); Show(tags, city ? !ModalOpen : true);
             if (city)
             {
                 chips.text = "チップ " + game.Progress.chips + "　隠しデータ " + game.Progress.fragments.Count + "/" + Fragments.All.Length;
                 Show(prompt, game.Near != null && !ModalOpen);
                 if (game.Near != null) promptText.text = game.Near.Label + (game.Near.Kind == Target.Npc ? " と話す" : " を調べる");
-                if (bannerTime > 0) { bannerTime -= Time.deltaTime; banner.style.opacity = Mathf.Clamp01(Mathf.Min(bannerTime, 3.4f - bannerTime) * 2); }
+                if (bannerTime > 0 && !ModalOpen) { bannerTime -= Time.deltaTime; banner.style.opacity = Mathf.Clamp01(Mathf.Min(bannerTime, 3.4f - bannerTime) * 2); }
                 DrawMission();
                 prompt.style.bottom = observe.resolvedStyle.display == DisplayStyle.None ? 90 : 266;
             }
@@ -81,10 +82,12 @@ namespace PacketAdventure.Game
             DrawTags();
         }
 
-        private string missionKey = "";
+        private string missionKey = "", missionStepKey = "";
         private void DrawMission()
         {
             var ms = game.Missions; var m = ms.Active; var o = ms.Current;
+            var stepKey = m == null ? "none" : m.Id + "/" + game.Progress.step;
+            if (stepKey != missionStepKey) { missionStepKey = stepKey; showHint = false; }
             var key = m == null ? "none" + game.Progress.completed.Count : m.Id + game.Progress.step + showHint;
             if (key == missionKey) return;
             missionKey = key;
@@ -161,7 +164,15 @@ namespace PacketAdventure.Game
 
         private void DrawTags()
         {
-            tagCount = 0; used.Clear(); if (game.Mode == Mode.City) foreach (var e in new VisualElement[] { missionCard, chips, observe, prompt }) if (Shown(e)) used.Add(e.worldBound);
+            tagCount = 0; used.Clear();
+            if (game.Mode == Mode.City)
+            {
+                if (Shown(missionCard)) used.Add(missionCard.worldBound);
+                if (Shown(chips)) used.Add(chips.worldBound);
+                if (Shown(observe)) used.Add(observe.worldBound);
+                if (Shown(prompt)) used.Add(prompt.worldBound);
+                foreach (var t in toasts.Children()) if (Shown(t)) used.Add(t.worldBound);
+            }
             DrawMarker();
             var obs = game.Obs; var p = game.Progress;
             if (game.Mode == Mode.City && !ModalOpen)
@@ -179,12 +190,20 @@ namespace PacketAdventure.Game
                     Tag(i.transform.position + Vector3.up * (i.Height + 1.6f), text, i.Kind == Target.Device ? Art.Hex(0x9FEBFF) : Art.Hex(0xFFE27A));
                 }
                 // 依頼のある住民
-                var next = Content.Missions.All.FirstOrDefault(x => x.Main && game.Missions.Available(x))?.Giver;   // 次の行き先には大きな目印が付く
-                foreach (var n in Npcs.All)
-                    if (n.Name != next && game.Missions.Active == null && Content.Missions.All.Any(m => m.Giver == n.Name && game.Missions.Available(m))) Tag(game.City.People[n.Id].transform.position + Vector3.up * 2.9f, "依頼があります", Art.Hex(0xFFE27A));
+                if (game.Missions.Active == null)
+                {
+                    var next = Content.Missions.All.FirstOrDefault(x => x.Main && game.Missions.Available(x))?.Giver;   // 次の行き先には大きな目印が付く
+                    foreach (var n in Npcs.All)
+                        if (n.Name != next && Content.Missions.All.Any(m => m.Giver == n.Name && game.Missions.Available(m))) Tag(game.City.People[n.Id].transform.position + Vector3.up * 2.9f, "依頼があります", Art.Hex(0xFFE27A));
+                }
             }
             if (obs.Paused || obs.SpeedIndex == 0 || game.PacketCam || game.Mode == Mode.Bench)
-                foreach (var t in obs.Net.InFlight.Take(14)) { var at = obs.PositionOf(t); if (at.HasValue) Tag(at.Value + Vector3.up * 1.5f * obs.Scale, t.Frame.Summary, Art.Protocol(t.Frame.Protocol)); }
+                foreach (var t in obs.Net.InFlight)
+                {
+                    if (t.Start > obs.Net.Now) continue;
+                    if (tagCount >= 24) break;
+                    var at = obs.PositionOf(t); if (at.HasValue) Tag(at.Value + Vector3.up * 1.5f * obs.Scale, t.Frame.Summary, Art.Protocol(t.Frame.Protocol));
+                }
             for (var i = tagCount; i < tagPool.Count; i++) Show(tagPool[i], false);
         }
 
@@ -225,7 +244,16 @@ namespace PacketAdventure.Game
             if (!game.Progress.pedia.Contains("ping") && c.Kind == "ping") game.Learn("ping");
         }
         public bool DockOpen => dock != null && dock.resolvedStyle.display != DisplayStyle.None;
-        public void HideObserve() { observeUntil = 0; shownComm = null; }
+        public void HideObserve() { observeUntil = 0; shownComm = null; shown = null; observeKey = ""; }
+        public void ClearToasts() { toasts?.Clear(); }
+        public void BlurInput() { root?.focusController?.focusedElement?.Blur(); }
+        public void ResetState()
+        {
+            showHint = false; missionKey = ""; missionStepKey = ""; bannerTime = 0;
+            if (banner != null) banner.style.opacity = 0;
+            pickedComm = ""; entry = ""; category = "機器"; mapArea = "";
+            HideObserve(); ClearToasts();
+        }
 
         private void DrawObserve()
         {
@@ -235,7 +263,7 @@ namespace PacketAdventure.Game
             Show(observe, on);
             if (!on) return;
             observe.style.right = game.Mode == Mode.Bench && DockOpen ? 526 : 18;
-            var key = shownComm.Id + "/" + shownComm.Status + "/" + (shown?.Time ?? 0) + (shown?.NodeId ?? "") + shownComm.Records.Count + obs.Paused + obs.SpeedIndex + obs.Active + shownComm.Hops.Count;
+            var key = shownComm.Id + "/" + shownComm.Status + "/" + (shown?.Time ?? 0) + (shown?.NodeId ?? "") + shownComm.Records.Count + obs.Paused + obs.SpeedIndex + obs.Active + shownComm.Hops.Count + game.PacketCam + DockOpen;
             if (key == observeKey) return;
             observeKey = key;
             observeInfo.Clear();
@@ -256,13 +284,16 @@ namespace PacketAdventure.Game
             foreach (var (k, v) in Describe(shown?.Frame ?? shownComm.Records.LastOrDefault(r => r.Frame != null)?.Frame)) { var r = Box(c, "row"); var l = Text(r, k, "tiny dim"); l.style.width = 92; l.style.flexShrink = 0; Text(r, v, "small grow"); }
 
             controls.Clear();
-            var left = Box(controls, "row");
+            var left = Box(controls, "row"); left.style.flexShrink = 0;
             Btn(left, obs.Paused ? "再生 (P)" : "一時停止 (P)", obs.TogglePause, "mini" + (obs.Paused ? " on" : "")).SetEnabled(obs.Active);
             Btn(left, "1ステップ (N)", obs.Step, "mini").SetEnabled(obs.Active);
             Btn(left, "速さ ×" + ObservationSystem.Speeds[obs.SpeedIndex] + " (O)", () => obs.CycleSpeed(game.MaxSpeed), "mini");
             Btn(left, "最後まで (L)", obs.SkipToEnd, "mini").SetEnabled(obs.Active);
+            if (game.Mode == Mode.City) Btn(left, "追跡 (V)", game.TogglePacketCam, "mini" + (game.PacketCam ? " on" : ""));
             var path = shownComm.Visited.Select(id => game.Net.Node(id)?.Name.Split(' ').Last()).Where(x => x != null).ToList();
-            Text(controls, "通った機器：" + (path.Count > 12 ? string.Join(" → ", path.Take(5)) + " → … → " + string.Join(" → ", path.Skip(path.Count - 5)) : string.Join(" → ", path)), "tiny dim");
+            var limit = game.Mode == Mode.Bench && DockOpen ? 7 : 12;
+            var pathLabel = Text(controls, "通った機器：" + (path.Count > limit ? string.Join(" → ", path.Take(3)) + " → … → " + string.Join(" → ", path.Skip(path.Count - 3)) : string.Join(" → ", path)), "tiny dim");
+            pathLabel.style.flexShrink = 1; pathLabel.style.marginLeft = 12; pathLabel.style.unityTextAlign = TextAnchor.MiddleRight;
         }
 
         /// <summary>処理の記録1件を、層ごとの中身つきで表示する。</summary>
@@ -287,10 +318,16 @@ namespace PacketAdventure.Game
         public void EnterArea(Area a) { bannerName.text = a.Name; bannerName.style.color = Color.Lerp(Art.Hex(a.Color), Color.white, 0.3f); bannerAbout.text = a.About; bannerTime = 3.4f; }
 
         // ───────── 重ねる画面 ─────────
-        public void CloseModal() { if (!ModalOpen) return; modal.Clear(); device = null; Sfx.Play("close"); game.ModalChanged(false); }
+        public void CloseModal()
+        {
+            if (!ModalOpen) return;
+            var done = onModalClose; onModalClose = null;
+            modal.Clear(); device = null; Sfx.Play("close"); game.ModalChanged(false);
+            done?.Invoke();
+        }
         private VisualElement OpenModal(string cls = "modal")
         {
-            modal.Clear(); device = null;
+            onModalClose = null; modal.Clear(); device = null;
             var shade = Box(modal, "layer shade");
             var m = Box(shade, cls);
             game.ModalChanged(true);
@@ -304,6 +341,12 @@ namespace PacketAdventure.Game
         {
             var p = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(screen.x, Screen.height - screen.y));
             return root.panel.Pick(p) != null;
+        }
+        public bool PointerOverButton(Vector2 screen)
+        {
+            var p = RuntimePanelUtils.ScreenToPanel(root.panel, new Vector2(screen.x, Screen.height - screen.y));
+            var e = root.panel.Pick(p);
+            return e != null && (e is Button || e.GetFirstAncestorOfType<Button>() != null);
         }
 
         /// <summary>会話などの、下に出る枠。</summary>
@@ -331,7 +374,10 @@ namespace PacketAdventure.Game
             {
                 Speak(n.Name, new[] { "いまの目標は「" + (ms.Current?.Text ?? "") + "」。" + (string.IsNullOrEmpty(ms.Current?.Hint) ? "" : ms.Current.Hint) }, 0, r =>
                 {
-                    Btn(r, "最初からやり直す", () => { CloseModal(); game.Accept(active); }); Btn(r, "あきらめる", () => { CloseModal(); ms.Abandon(); }, "danger"); Btn(r, "続ける", CloseModal, "primary");
+                    if (ms.Current?.Quiz != null) Btn(r, "答える (Q)", () => OpenQuiz(ms.Current.Quiz(ms.Context)), "primary");
+                    Btn(r, "最初からやり直す", () => Confirm("ミッションを最初からやり直す？ 都市の設定も、開始時の状態に戻る。", () => game.Accept(active)));
+                    Btn(r, "あきらめる", () => Confirm("受注中のミッションをあきらめる？ 都市の設定も元に戻る。", game.Abandon), "danger");
+                    Btn(r, "続ける", CloseModal, ms.Current?.Quiz != null ? "" : "primary");
                 });
                 return;
             }
@@ -362,10 +408,12 @@ namespace PacketAdventure.Game
                     if (k != q.Answer) { Sfx.Play("fail"); OpenQuiz(q, "「" + q.Options[k] + "」ではない。もう一度考えてみよう。"); return; }
                     Sfx.Play("ok");
                     var r = OpenModal("card"); r.style.width = 820; r.style.paddingTop = 24; r.style.paddingBottom = 24; r.style.paddingLeft = 30; r.style.paddingRight = 30;
+                    onModalClose = game.Answered;
                     Text(r, "正解！", "h1 good"); Text(r, q.Options[k], "big gap"); Text(r, q.Explain, "gap");
-                    var f = Box(r, "row gap"); f.style.justifyContent = Justify.FlexEnd; Btn(f, "わかった", () => { CloseModal(); game.Answered(); }, "primary");
+                    var f = Box(r, "row gap"); f.style.justifyContent = Justify.FlexEnd; Btn(f, "わかった", CloseModal, "primary");
                 }, "left").style.fontSize = 18;
             }
+            var foot = Box(m, "row gap"); foot.style.justifyContent = Justify.FlexEnd; Btn(foot, "あとで答える (Esc)", CloseModal);
         }
 
         public void MissionClear(Mission m)
@@ -403,7 +451,7 @@ namespace PacketAdventure.Game
         // ───────── タイトル ─────────
         public void ShowTitle()
         {
-            Show(title, true); Show(hud, false); Show(tags, false); Show(bench, false); Show(observe, false); shownComm = null;
+            Show(title, true); Show(hud, false); Show(tags, false); Show(bench, false); Show(observe, false); HideObserve(); ClearToasts();
             title.Clear();
             var g = Box(title); g.style.position = Position.Absolute; g.style.left = 100; g.style.top = 120;
             Text(g, "PACKET", "gametitle"); var t = Text(g, "ADVENTURE", "gametitle"); t.style.marginTop = -22; t.style.color = Art.Hex(0x6EE2FF);

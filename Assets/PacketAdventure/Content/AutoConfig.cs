@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using PacketAdventure.Net;
@@ -16,7 +17,7 @@ namespace PacketAdventure.Content
             var done = new HashSet<string>();
             foreach (var l in n.links)
             {
-                if (done.Contains(l.id)) continue;
+                if (l.cut || done.Contains(l.id)) continue;
                 var seg = new List<(DeviceSpec, int)>();
                 var todo = new Queue<LinkSpec>(); todo.Enqueue(l); done.Add(l.id);
                 while (todo.Count > 0)
@@ -25,8 +26,9 @@ namespace PacketAdventure.Content
                     foreach (var (id, port) in new[] { (x.a, x.ap), (x.b, x.bp) })
                     {
                         var d = n.Device(id);
+                        if (d == null) continue;
                         if (L3(d)) { seg.Add((d, port)); continue; }
-                        foreach (var y in n.links) if ((y.a == id || y.b == id) && done.Add(y.id)) todo.Enqueue(y);
+                        foreach (var y in n.links) if (!y.cut && (y.a == id || y.b == id) && done.Add(y.id)) todo.Enqueue(y);
                     }
                 }
                 if (seg.Count > 0) result.Add(seg);
@@ -44,7 +46,7 @@ namespace PacketAdventure.Content
                 var prefix = "192.168." + (i + 1) + ".";
                 var routers = segs[i].Where(x => x.dev.IsRouter).ToList();
                 for (var k = 0; k < routers.Count; k++) { routers[k].dev.ports[routers[k].port].ip = prefix + (k + 1); routers[k].dev.ports[routers[k].port].prefix = 24; }
-                var host = 10;
+                var host = Math.Max(10, routers.Count + 1);
                 foreach (var (d, port) in segs[i].Where(x => x.dev.IsHost))
                 {
                     d.ports[port].ip = prefix + host++; d.ports[port].prefix = 24;

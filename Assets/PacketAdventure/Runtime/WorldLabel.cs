@@ -12,11 +12,13 @@ namespace PacketAdventure.Game
         public const int BlockLayer = 8;
         public static readonly List<WorldLabel> All = new List<WorldLabel>();
         public float Near, Far = 40; public int Priority;
-        internal float Alpha = 0; internal bool Blocked = true, Want; internal float NextCheck;
-        private TextMeshPro[] texts; private Bounds box; private Renderer plate; private Color plateColor;
+        internal float Alpha = 0; internal bool Blocked = true, Want; internal float NextCheck, DistSq;
+        private static Material basePlate;
+        private TextMeshPro[] texts; private Bounds box; private Renderer plate; private Material plateMat; private Color plateColor;
 
-        private void OnEnable() => All.Add(this);
+        private void OnEnable() { All.Add(this); NextCheck = Time.unscaledTime + (All.Count % 8) * 0.01f; }
         private void OnDisable() => All.Remove(this);
+        private void OnDestroy() { if (plateMat != null) Destroy(plateMat); }
 
         /// <summary>文字全体を囲む箱（自分の向きで）。</summary>
         internal Bounds Box
@@ -34,12 +36,15 @@ namespace PacketAdventure.Game
                 // 後ろに木や窓の明かりがあっても読めるように、暗い下地を敷く
                 var q = GameObject.CreatePrimitive(PrimitiveType.Quad); Destroy(q.GetComponent<Collider>()); q.name = "下地"; q.transform.SetParent(transform, false);
                 box.Expand(new Vector3(box.size.y * 0.35f, box.size.y * 0.22f, 0)); q.transform.localPosition = box.center + Vector3.forward * 0.04f; q.transform.localScale = new Vector3(box.size.x, box.size.y, 1);
-                plate = q.GetComponent<Renderer>(); plate.material = Resources.Load<Material>("Materials/Plate"); plate.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; plateColor = plate.material.GetColor("_BaseColor");
+                plate = q.GetComponent<Renderer>();
+                if (basePlate == null) basePlate = Resources.Load<Material>("Materials/Plate");
+                plateMat = new Material(basePlate); plate.sharedMaterial = plateMat;
+                plate.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; plateColor = plateMat.GetColor("_BaseColor");
                 Paint(0);
                 return box;
             }
         }
-        internal void Paint(float a) { Alpha = a; foreach (var t in texts) { t.alpha = a; t.enabled = a > 0.01f; } plate.enabled = a > 0.01f; var c = plateColor; c.a *= a; plate.material.SetColor("_BaseColor", c); }
+        internal void Paint(float a) { Alpha = a; foreach (var t in texts) { t.alpha = a; t.enabled = a > 0.01f; } plate.enabled = a > 0.01f; var c = plateColor; c.a *= a; plateMat.SetColor("_BaseColor", c); }
 
         /// <summary>文字を遮る箱を置く。</summary>
         public static void Block(Transform parent, Vector3 center, Vector3 size)
@@ -57,33 +62,60 @@ namespace PacketAdventure.Game
     public sealed class LabelDirector : MonoBehaviour
     {
         private readonly List<Rect> taken = new List<Rect>();
+        private readonly List<WorldLabel> order = new List<WorldLabel>();
+        private static readonly System.Comparison<WorldLabel> ByOrder = (a, b) =>
+        {
+            var c = b.Priority.CompareTo(a.Priority);
+            return c != 0 ? c : a.DistSq.CompareTo(b.DistSq);
+        };
 
         private void LateUpdate()
         {
             var g = GameManager.I; if (g == null || g.Camera == null || g.Ui == null) return;
+            var off = g.Mode == Mode.Bench || (g.Mode == Mode.City && g.Ui.ModalOpen);
+            var dt = Time.unscaledDeltaTime;
+            if (off)
+            {
+                for (var i = 0; i < WorldLabel.All.Count; i++)
+                {
+                    var l = WorldLabel.All[i]; l.Want = false;
+                    if (l.Alpha > 0) { var a = Mathf.MoveTowards(l.Alpha, 0, dt * 9); if (a != l.Alpha) l.Paint(a); }
+                }
+                return;
+            }
             var cam = g.Camera; var eye = cam.transform.position; var turn = Quaternion.Euler(0, cam.transform.eulerAngles.y, 0);
             taken.Clear();
-            var off = g.Mode == Mode.Bench || (g.Mode == Mode.City && g.Ui.ModalOpen);
-            if (!off) { g.Ui.Reserve(taken); if (g.Mode == Mode.City) Person(cam, g.Player.transform.position); }
-            if (!off) foreach (var gate in g.City.Gates)
+            g.Ui.Reserve(taken); if (g.Mode == Mode.City) Person(cam, g.Player.transform.position);
+            foreach (var gate in g.City.Gates)
             {
                 // 読める距離にあるゲートの看板にも重ねない
-                if (Vector3.Distance(gate.transform.position, eye) > 140) continue;
+                if ((gate.transform.position - eye).sqrMagnitude > 140 * 140) continue;
                 Project(cam, gate.transform, new Bounds(new Vector3(0, 6.1f, 0), new Vector3(9.9f, 2.2f, 0)), out var board); if (board.width > 0) taken.Add(board);
             }
-            foreach (var l in WorldLabel.All.OrderByDescending(x => x.Priority).ThenBy(x => (x.transform.position - eye).sqrMagnitude))
+            order.Clear();
+            for (var i = 0; i < WorldLabel.All.Count; i++)
             {
-                var box = l.Box; var d = Vector3.Distance(l.transform.position, eye);
+                var l = WorldLabel.All[i];
+                l.DistSq = (l.transform.position - eye).sqrMagnitude;
+                order.Add(l);
+            }
+            order.Sort(ByOrder);
+            for (var i = 0; i < order.Count; i++)
+            {
+                var l = order[i];
+                var box = l.Box;
+                var inRange = l.DistSq > l.Near * l.Near && l.DistSq < l.Far * l.Far;
                 l.transform.rotation = turn;
-                var ok = !off && d > l.Near && d < l.Far && Project(cam, l.transform, box, out var r) && Free(ref r, l.Want);
+                Rect r = default;
+                var ok = inRange && Project(cam, l.transform, box, out r) && Free(ref r, l.Want);
                 if (ok)
                 {
                     if (Time.unscaledTime > l.NextCheck) { l.NextCheck = Time.unscaledTime + 0.08f; l.Blocked = Hidden(l.transform, box, eye); }
                     ok = !l.Blocked;
                 }
                 l.Want = ok;
-                if (ok) { Project(cam, l.transform, box, out var rect); taken.Add(rect); }
-                var a = Mathf.MoveTowards(l.Alpha, ok ? 1 : 0, Time.unscaledDeltaTime * (ok ? 4 : 9));
+                if (ok) taken.Add(r);
+                var a = Mathf.MoveTowards(l.Alpha, ok ? 1 : 0, dt * (ok ? 4 : 9));
                 if (a != l.Alpha) l.Paint(a);
             }
         }

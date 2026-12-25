@@ -17,6 +17,7 @@ namespace PacketAdventure.Game
         private string pickFor = "";           // 「接続する」で相手を選んでいるポート
         private static readonly Dictionary<string, string> lastKind = new Dictionary<string, string>(), lastTarget = new Dictionary<string, string>();
         private static int lastCount = 10;
+        public static void ResetMemory() { lastKind.Clear(); lastTarget.Clear(); lastCount = 10; }
 
         private NetworkSystem Net => game.Net;
         private Node Node => Net.Node(id);
@@ -97,8 +98,10 @@ namespace PacketAdventure.Game
             }
             if (kind == "TCP" || kind == "UDP")
             {
+                if (!bench && game.Progress.comm < 3 && lastCount > 20) lastCount = 20;
                 var r = Box(body, "field"); Text(r, "送る個数");
                 foreach (var n in new[] { 5, 10, 20, 50 }) { var b = Btn(r, n + "個", () => { lastCount = n; Draw(); }, "mini" + (lastCount == n ? " on" : "")); if (n == 50 && !bench && game.Progress.comm < 3) b.SetEnabled(false); }
+                if (!bench && game.Progress.comm < 3) Text(body, "50個はロボットの「通信性能」Lv3で解放", "tiny dim");
             }
             void Go()
             {
@@ -106,8 +109,9 @@ namespace PacketAdventure.Game
                 if (input != null && t == "") { Say("宛先を入力する", false); return; }
                 if (kind == "HTTP" && !t.Contains("://")) t = "http://" + t;
                 lastTarget[key] = t;
+                var count = (!bench && game.Progress.comm < 3 && lastCount > 20) ? 20 : lastCount;
                 if (!bench) game.Ui.CloseModal();
-                game.Run(kind, id, t, lastCount);
+                game.Run(kind, id, t, count);
                 if (bench) Draw();
             }
             var go = Box(body, "row gap"); Btn(go, "実行", Go, "primary"); Text(go, bench ? "結果は画面下に出る" : "画面が閉じ、パケットが街を走り出す", "dim small");
@@ -195,8 +199,8 @@ namespace PacketAdventure.Game
                     r.ElementAt(2).Clear(); ((Label)r.ElementAt(2)).text = ""; Toggle(r.ElementAt(2), "トランク", "アクセス", p.trunk, v => { p.trunk = v; Apply(); }, "mini");
                     ((Label)r.ElementAt(3)).text = "";
                     if (p.trunk) { ((Label)r.ElementAt(3)).text = "すべて"; continue; }
-                    var c = Box(r.ElementAt(3), "row"); var f = Input(c, p.vlan.ToString(), "short");
-                    Btn(c, "変更", () => { if (!int.TryParse(f.value, out var v) || v < 1 || v > 4094) { Say("VLAN番号は 1〜4094", false); return; } p.vlan = v; Apply(p.name + " を VLAN " + v + " にした"); }, "mini");
+                    var c = Box(r.ElementAt(3), "row"); var f = Input(c, p.vlan.ToString(), "short"); f.style.width = bench ? 58 : 74;
+                    Btn(c, "変更", () => { if (!int.TryParse(f.value.Trim(), out var v) || v < 1 || v > 4094) { Say("VLAN番号は 1〜4094", false); return; } p.vlan = v; Apply(p.name + " を VLAN " + v + " にした"); }, "mini");
                 }
             }
         }
@@ -256,6 +260,7 @@ namespace PacketAdventure.Game
                 Btn(Box(body, "row"), "適用", () =>
                 {
                     if (!IpOk(a.value, false) || !IpOk(b.value, false) || !IpOk(g.value) || !IpOk(d.value)) { Say("IPアドレスの形が正しくない", false); return; }
+                    if (Ip.Parse(a.value) > Ip.Parse(b.value)) { Say("貸し出し範囲は、最初を最後以下にする", false); return; }
                     D.dhcp.start = a.value.Trim(); D.dhcp.end = b.value.Trim(); D.dhcp.gateway = g.value.Trim(); D.dhcp.dns = d.value.Trim(); Apply("DHCPの設定を反映した");
                 }, "primary");
                 if (Node.Leases.Count > 0) { Text(body, "貸し出し中", "h2"); var t = Table(body, ("IPアドレス", 50), ("MACアドレス", 50)); foreach (var l in Node.Leases) Row(t, Ip.Text(l.Ip), l.Mac); }
@@ -266,15 +271,17 @@ namespace PacketAdventure.Game
         {
             Text(body, "インターフェースのIPアドレス", "h2");
             Text(body, "1つの差し込み口が、1つのネットワークの出入り口になる。", "dim small");
-            var t = Table(body, ("名前", 12), ("つながる相手", 28), ("IPアドレス", 28), ("長さ", 14), ("", 18));
+            var t = bench
+                ? Table(body, ("名前", 10), ("相手", 21), ("IPアドレス", 37), ("長さ", 14), ("", 18))
+                : Table(body, ("名前", 12), ("つながる相手", 28), ("IPアドレス", 28), ("長さ", 14), ("", 18));
             for (var i = 0; i < D.ports.Count; i++)
             {
                 var p = D.ports[i]; var l = Net.LinkAt(Node, i);
                 var r = Row(t, p.name, l == null ? "空き" : l.Other(Node).Name, "", "", "");
-                var ip = Input(r.ElementAt(2), p.ip); ip.style.width = new Length(95, LengthUnit.Percent); var n = Input(r.ElementAt(3), p.prefix.ToString(), "short"); n.style.width = 56;
+                var ip = Input(r.ElementAt(2), p.ip); ip.style.width = new Length(95, LengthUnit.Percent); var n = Input(r.ElementAt(3), p.prefix.ToString(), "short"); n.style.width = bench ? 48 : 56;
                 Btn(r.ElementAt(4), "適用", () =>
                 {
-                    if (!IpOk(ip.value) || !int.TryParse(n.value, out var x) || x < 1 || x > 30) { Say("IPアドレスか長さの形が正しくない", false); return; }
+                    if (!IpOk(ip.value) || !int.TryParse(n.value.Trim('/', ' '), out var x) || x < 1 || x > 30) { Say("IPアドレスか長さの形が正しくない", false); return; }
                     p.ip = ip.value.Trim(); p.prefix = x; Apply(p.name + " を変更した");
                 }, "mini");
             }
@@ -290,9 +297,10 @@ namespace PacketAdventure.Game
                 var peer = r.Port < 0 ? "到達不可" : D.ports[r.Port].name + " → " + (Net.LinkAt(Node, r.Port)?.Other(Node).Name.Replace("ルーター ", "") ?? "なし");
                 var row = Row(t, r.Dest, r.Connected ? "直結" : Ip.Text(r.Via), peer, r.Metric.ToString(), "");
                 if (!r.Usable) foreach (var c in row.Children()) c.Cls("bad");
-                if (!r.Connected && D.kind != DeviceKind.Internet) Btn(row.ElementAt(4), "削除", () =>
+                if (!r.Connected && (bench || D.kind != DeviceKind.Internet)) Btn(row.ElementAt(4), "削除", () =>
                 {
-                    D.routes.Remove(D.routes.First(x => Ip.TryCidr(x.dest, out var n, out var p) && n == r.Net && p == r.Prefix && x.via.Trim() == Ip.Text(r.Via) && x.metric == r.Metric)); Apply(r.Dest + " の経路を削除した");
+                    var match = D.routes.FirstOrDefault(x => Ip.TryCidr(x.dest, out var n, out var p) && n == r.Net && p == r.Prefix && (Ip.TryParse(x.via, out var v) ? v : 0u) == r.Via && x.metric == r.Metric);
+                    if (match != null) { D.routes.Remove(match); Apply(r.Dest + " の経路を削除した"); }
                 }, "mini danger");
             }
             Text(body, "赤い行は、出口が切れているなどで今は使えない経路。", "dim small gap");
@@ -314,15 +322,18 @@ namespace PacketAdventure.Game
         private void Rules()
         {
             Text(body, "上から順に調べ、最初に一致したルールで決まる。どれにも一致しない通信は拒否する。", "dim small");
-            var t = Table(body, ("番号", 8), ("動作", 11), ("送信元", 23), ("宛先", 23), ("種類", 13), ("", 22));
+            var t = bench
+                ? Table(body, ("番号", 7), ("動作", 10), ("送信元", 21), ("宛先", 21), ("種類", 12), ("", 29))
+                : Table(body, ("番号", 8), ("動作", 11), ("送信元", 23), ("宛先", 23), ("種類", 13), ("", 22));
             for (var i = 0; i < D.rules.Count; i++)
             {
                 var k = i; var r = D.rules[i];
                 var row = Row(t, (i + 1).ToString(), r.allow ? "許可" : "拒否", r.src, r.dst, r.proto + (r.port > 0 ? " " + r.port : ""), "");
                 row.ElementAt(1).Cls(r.allow ? "good" : "bad");
                 var b = Box(row.ElementAt(5), "row");
-                Btn(b, "↑", () => { D.rules.RemoveAt(k); D.rules.Insert(k - 1, r); Apply("順番を入れ替えた"); }, "mini").SetEnabled(i > 0);
-                Btn(b, "↓", () => { D.rules.RemoveAt(k); D.rules.Insert(k + 1, r); Apply("順番を入れ替えた"); }, "mini").SetEnabled(i < D.rules.Count - 1);
+                var up = Btn(b, "↑", () => { D.rules.RemoveAt(k); D.rules.Insert(k - 1, r); Apply("順番を入れ替えた"); }, "mini"); up.SetEnabled(i > 0);
+                var dn = Btn(b, "↓", () => { D.rules.RemoveAt(k); D.rules.Insert(k + 1, r); Apply("順番を入れ替えた"); }, "mini"); dn.SetEnabled(i < D.rules.Count - 1);
+                if (bench) { up.style.paddingLeft = up.style.paddingRight = dn.style.paddingLeft = dn.style.paddingRight = 5; }
                 Btn(b, "削除", () => { D.rules.RemoveAt(k); Apply("ルール" + (k + 1) + " を削除した"); }, "mini danger");
             }
             Row(t, "―", "拒否", "any", "any", "any", "").Cls("dim");
@@ -332,12 +343,14 @@ namespace PacketAdventure.Game
             src = Field(body, "送信元（any か 住所/長さ）", draft.src); dst = Field(body, "宛先", draft.dst);
             var pr = Box(body, "field"); Text(pr, "種類"); foreach (var x in new[] { "any", "tcp", "udp", "icmp" }) Btn(pr, x, () => { Keep(); draft.proto = x; Draw(); }, "mini" + (draft.proto == x ? " on" : ""));
             port = Field(body, "宛先ポート（0 = すべて）", draft.port.ToString(), "short");
-            void Keep() { draft.src = src.value; draft.dst = dst.value; int.TryParse(port.value, out draft.port); }
+            void Keep() { draft.src = src.value; draft.dst = dst.value; if (int.TryParse(port.value.Trim(), out var v)) draft.port = v; }
             Btn(Box(body, "row"), "追加", () =>
             {
-                Keep();
+                var pText = port.value.Trim();
+                var pt = 0;
+                if (pText != "" && (!int.TryParse(pText, out pt) || pt < 0 || pt > 65535)) { Say("ポート番号は 0〜65535", false); return; }
+                draft.src = src.value; draft.dst = dst.value; draft.port = pt;
                 if (!Ip.TryCidr(draft.src, out _, out _) || !Ip.TryCidr(draft.dst, out _, out _)) { Say("送信元・宛先は any、198.51.100.66、192.168.0.0/16 のような形で入力する", false); return; }
-                if (draft.port < 0 || draft.port > 65535) { Say("ポート番号は 0〜65535", false); return; }
                 var r = draft.Copy(); r.src = r.src.Trim(); r.dst = r.dst.Trim(); D.rules.Insert(0, r); Apply("ルールを追加した：" + r);
             }, "primary");
         }
@@ -443,9 +456,11 @@ namespace PacketAdventure.Game
             Text(r, "遅延ms ", "dim small"); var d = Input(r, l.delay.ToString("0.#"), "short"); Text(r, "  損失% ", "dim small"); var s = Input(r, l.loss.ToString("0.#"), "short"); Text(r, "  帯域Mbps ", "dim small"); var w = Input(r, l.bandwidth.ToString("0.##"), "short");
             Btn(r, "変更", () =>
             {
-                if (!float.TryParse(d.value, out var x) || x < 1 || x > 2000) { bad("遅延は 1〜2000 ミリ秒"); return; }
-                if (!float.TryParse(s.value, out var y) || y < 0 || y > 100) { bad("損失は 0〜100 %"); return; }
-                if (!float.TryParse(w.value, out var z) || z < 0.05f || z > 10000) { bad("帯域は 0.05〜10000 Mbps"); return; }
+                const System.Globalization.NumberStyles style = System.Globalization.NumberStyles.Float;
+                var inv = System.Globalization.CultureInfo.InvariantCulture;
+                if (!float.TryParse(d.value.Trim(), style, inv, out var x) || !(x >= 1 && x <= 2000)) { bad("遅延は 1〜2000 ミリ秒"); return; }
+                if (!float.TryParse(s.value.Trim(), style, inv, out var y) || !(y >= 0 && y <= 100)) { bad("損失は 0〜100 %"); return; }
+                if (!float.TryParse(w.value.Trim(), style, inv, out var z) || !(z >= 0.05f && z <= 10000)) { bad("帯域は 0.05〜10000 Mbps"); return; }
                 l.delay = x; l.loss = y; l.bandwidth = z; ok("回線の条件を変えた");
             }, "mini");
         }

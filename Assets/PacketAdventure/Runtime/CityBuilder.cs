@@ -135,6 +135,7 @@ namespace PacketAdventure.Game
             keep.AddRange(Npcs.All.Where(n => n.Area == a.Id).Select(n => (new Vector2(n.X, n.Z), 4f)));
             keep.AddRange(Fragments.All.Where(f => f.Area == a.Id).Select(f => (new Vector2(f.X, f.Z), f.Y > 3 ? 6f : 3.6f)));
             keep.Add((new Vector2(0, -13), 6.5f));   // 地区に着いたときの立ち位置とカメラ
+            if (a.Id == "manage") keep.Add((new Vector2(-7f, -19f), 8.5f));
             var links = city.links.Select(l => (city.Device(l.a), city.Device(l.b))).Where(p => p.Item1.area == a.Id && p.Item2.area == a.Id).ToList();
             bool Free(Vector2 p, float r)
             {
@@ -185,7 +186,7 @@ namespace PacketAdventure.Game
                 k.At(new Vector3(p.x, 0, p.y)); k.Cyl(metal, Vector3.zero, 0.09f, 4.2f, 0.06f, 12); k.Cyl(dark, Vector3.zero, 0.22f, 0.4f, 0.16f, 14); k.Ball(Art.Glow(Color.Lerp(c, Color.white, 0.5f), 3), new Vector3(0, 4.4f, 0), 0.24f, 1, 16); k.Ring(metal, new Vector3(0, 4.4f, 0), 0.3f, 0.03f, 20);
                 var g = new GameObject("街灯"); g.transform.SetParent(root, false); g.transform.localPosition = new Vector3(p.x, 4.4f, p.y);
                 var l = g.AddComponent<Light>(); l.type = LightType.Point; l.color = Color.Lerp(c, Color.white, 0.55f); l.range = 24; l.intensity = 26;
-                Wall(root, new Vector3(p.x, 1.5f, p.y), new Vector3(0.4f, 3, 0.4f)); WorldLabel.Block(root, new Vector3(p.x, 2.4f, p.y), new Vector3(0.6f, 4.8f, 0.6f));
+                Wall(root, new Vector3(p.x, 1.5f, p.y), new Vector3(0.4f, 3, 0.4f)); WorldLabel.Block(root, new Vector3(p.x, 2.4f, p.y), new Vector3(0.6f, 4.8f, 0.6f)); WorldLabel.Block(root, new Vector3(p.x, 4.4f, p.y), new Vector3(1.1f, 1.1f, 1.1f));
             }
             k.Build(root, "地形");
             var fc = root.gameObject.AddComponent<BoxCollider>(); fc.center = new Vector3(0, -1, 0); fc.size = new Vector3(H * 2, 2, H * 2);

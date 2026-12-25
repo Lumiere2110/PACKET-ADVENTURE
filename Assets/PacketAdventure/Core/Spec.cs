@@ -98,10 +98,12 @@ namespace PacketAdventure.Net
         public LinkSpec Connect(string a, string b, int ap = -1, int bp = -1)
         {
             if (a == b) return null;
+            var da = Device(a); var db = Device(b);
+            if (da == null || db == null) return null;
             if (ap < 0) ap = FreePort(a);
             if (bp < 0) bp = FreePort(b);
-            if (ap < 0 || bp < 0) return null;
-            var da = Device(a); var db = Device(b);
+            if (ap < 0 || bp < 0 || ap >= da.ports.Count || bp >= db.ports.Count) return null;
+            if (LinkAt(a, ap) != null || LinkAt(b, bp) != null) return null;
             var wireless = (da.kind == DeviceKind.Tablet && db.kind == DeviceKind.AccessPoint) || (db.kind == DeviceKind.Tablet && da.kind == DeviceKind.AccessPoint);
             var l = new LinkSpec { id = a + ":" + ap + "-" + b + ":" + bp, a = a, ap = ap, b = b, bp = bp, wireless = wireless };
             links.Add(l);
@@ -111,6 +113,7 @@ namespace PacketAdventure.Net
         public int FreePort(string id)
         {
             var d = Device(id);
+            if (d == null) return -1;
             for (var i = 0; i < d.ports.Count; i++) if (LinkAt(id, i) == null) return i;
             return -1;
         }

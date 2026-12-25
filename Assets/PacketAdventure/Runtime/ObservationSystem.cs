@@ -16,6 +16,7 @@ namespace PacketAdventure.Game
         public const float MsPerSecond = 15f;
         public NetworkSystem Net { get; private set; }
         public bool Paused { get; private set; }
+        public bool Suspended;
         public int SpeedIndex = 1;
         public static readonly float[] Speeds = { 0.5f, 1, 2, 4, 8 };
         public bool Stepping { get; private set; }
@@ -31,6 +32,7 @@ namespace PacketAdventure.Game
         private sealed class Capsule { public GameObject Go; public Renderer Core, Shell; public TrailRenderer Trail; }
         private readonly List<Cable> cables = new List<Cable>();
         private readonly Dictionary<Transit, Capsule> capsules = new Dictionary<Transit, Capsule>();
+        private readonly List<Transit> gone = new List<Transit>();
         private readonly Stack<Capsule> pool = new Stack<Capsule>();
         private readonly Dictionary<string, GameObject> radios = new Dictionary<string, GameObject>();
         private readonly List<(GameObject go, Material m, float t, Color c)> pulses = new List<(GameObject, Material, float, Color)>();
@@ -73,7 +75,7 @@ namespace PacketAdventure.Game
 
         private void Update()
         {
-            if (Net == null) return;
+            if (Net == null || Suspended) return;
             var dt = Mathf.Min(Time.deltaTime, 0.05f) * MsPerSecond;
             if (Stepping) { if (Net.Advance(dt * 1.6f, true) != null || Net.Idle) Stepping = false; }
             else if (!Paused) Net.Advance(Mathf.Min(dt * Speeds[SpeedIndex], ChaseLimit()));
@@ -84,18 +86,26 @@ namespace PacketAdventure.Game
 
         // ───────── ケーブル ─────────
 
+        private static void DestroyMeshObject(GameObject go)
+        {
+            if (go == null) return;
+            var mf = go.GetComponent<MeshFilter>();
+            if (mf != null && mf.sharedMesh != null) Destroy(mf.sharedMesh);
+            Destroy(go);
+        }
+
         /// <summary>ケーブルと電波の見た目を、いまの接続状態に合わせる。</summary>
         public void Refresh()
         {
             for (var i = cables.Count - 1; i >= 0; i--)
-                if (!Net.Links.Contains(cables[i].Link)) { Destroy(cables[i].Go); cables.RemoveAt(i); }
+                if (!Net.Links.Contains(cables[i].Link)) { DestroyMeshObject(cables[i].Go); cables.RemoveAt(i); }
             foreach (var l in Net.Links)
             {
                 var c = cables.Find(x => x.Link == l);
                 if (c == null) cables.Add(c = new Cable { Link = l });
                 Draw(c);
             }
-            foreach (var r in radios.Values) Destroy(r);
+            foreach (var r in radios.Values) DestroyMeshObject(r);
             radios.Clear();
             foreach (var n in Net.Nodes.Values)
             {
@@ -115,10 +125,10 @@ namespace PacketAdventure.Game
             var l = c.Link;
             var up = l.Up;
             var a = Pos(l.A.Spec); var b = Pos(l.B.Spec);
-            var look = up + "/" + highlight + "/" + a + b;
+            var look = up + "/" + (l.Spec.loss > 0) + "/" + highlight + "/" + a + b;
             if (c.Look == look) return;
             c.Look = look;
-            if (c.Go != null) Destroy(c.Go);
+            DestroyMeshObject(c.Go);
             c.Path = MakePath(a, b, SameArea(l.A.Id, l.B.Id), l.Spec.wireless);
             c.Len = new float[c.Path.Count];
             for (var i = 1; i < c.Path.Count; i++) c.Len[i] = c.Len[i - 1] + Vector3.Distance(c.Path[i - 1], c.Path[i]);
@@ -176,7 +186,9 @@ namespace PacketAdventure.Game
             foreach (var c in cables)
                 for (var t = 0.1f; t < 0.95f; t += 0.05f)
                 {
-                    var d = Vector3.Cross(ray.direction, At(c, t) - ray.origin).magnitude;
+                    var to = At(c, t) - ray.origin;
+                    if (Vector3.Dot(to, ray.direction) <= 0) continue;
+                    var d = Vector3.Cross(ray.direction, to).magnitude;
                     if (d < bd) { bd = d; best = c.Link.Spec.id; }
                 }
             return best;
@@ -197,7 +209,9 @@ namespace PacketAdventure.Game
             get
             {
                 if (lead != null && lead.Start <= Net.Now && Net.InFlight.Contains(lead)) return lead;
-                return lead = Net.InFlight.Where(t => t.Start <= Net.Now && (Focus == null || t.Frame.CommId == Focus.Id)).OrderBy(t => t.Frame.Arp != null).ThenBy(t => t.Arrive).FirstOrDefault();
+                lead = Net.InFlight.Where(t => t.Start <= Net.Now && (Focus == null || t.Frame.CommId == Focus.Id)).OrderBy(t => t.Frame.Arp != null).ThenBy(t => t.Arrive).FirstOrDefault();
+                if (lead == null && Focus != null) lead = Net.InFlight.Where(t => t.Start <= Net.Now).OrderBy(t => t.Frame.Arp != null).ThenBy(t => t.Arrive).FirstOrDefault();
+                return lead;
             }
         }
         private Transit lead;
@@ -213,11 +227,15 @@ namespace PacketAdventure.Game
 
         private void DrawCapsules()
         {
-            foreach (var gone in capsules.Keys.Where(t => !Net.InFlight.Contains(t)).ToList())
+            if (capsules.Count == 0 && Net.InFlight.Count == 0) return;
+            gone.Clear();
+            foreach (var t in capsules.Keys) if (!Net.InFlight.Contains(t)) gone.Add(t);
+            for (var i = 0; i < gone.Count; i++)
             {
-                var c = capsules[gone];
-                capsules.Remove(gone);
-                if (gone.Lost) Pulse(c.Go.transform.position, Art.Hex(0xFF3344), 2.4f);
+                var g = gone[i];
+                var c = capsules[g];
+                capsules.Remove(g);
+                if (g.Lost && g.Arrive <= Net.Now + 1) Pulse(c.Go.transform.position, Art.Hex(0xFF3344), 2.4f);
                 c.Go.SetActive(false); pool.Push(c);
             }
             foreach (var t in Net.InFlight)
@@ -276,6 +294,12 @@ namespace PacketAdventure.Game
             }
         }
 
-        private void OnDestroy() { if (Net != null) Net.Stepped -= OnStep; }
+        private void OnDestroy()
+        {
+            if (Net != null) Net.Stepped -= OnStep;
+            ClearPulses();
+            if (capsuleMesh != null) Destroy(capsuleMesh);
+            if (pulseMesh != null) Destroy(pulseMesh);
+        }
     }
 }

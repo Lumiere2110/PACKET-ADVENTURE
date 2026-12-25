@@ -50,11 +50,13 @@ namespace PacketAdventure.Game
 
         public void Open(NetworkSpec spec, bool build, Presets.Preset preset)
         {
-            Building = build; Preset = preset; Tool = "select"; ConnectFrom = "";
+            Building = build; Preset = preset; Tool = "select"; ConnectFrom = ""; drag = ""; moved = false;
             Net.Load(spec);
             Select(""); center = Vector3.zero; yaw = 0; pitch = 52; zoom = 54;
             RebuildModels(); Obs.Resume(); Obs.ClearPulses(); Obs.Refresh(); shift = -0.078f;
         }
+
+        public void SetTool(string tool) { Tool = tool; ConnectFrom = ""; drag = ""; }
 
         public void Changed() { if (Building) GameManager.I.Save(); }
 
@@ -75,7 +77,13 @@ namespace PacketAdventure.Game
             Models[d.id] = g;
         }
 
-        public void Select(string id) { Selected = id; SelectedLink = ""; ring.SetActive(id != ""); if (id != "") ring.transform.position = Obs.Pos(Net.Spec.Device(id)) + Vector3.up * 0.1f; }
+        public void Select(string id)
+        {
+            var d = string.IsNullOrEmpty(id) ? null : Net.Spec.Device(id);
+            Selected = d != null ? id : ""; SelectedLink = "";
+            ring.SetActive(d != null);
+            if (d != null) ring.transform.position = Obs.Pos(d) + Vector3.up * 0.1f;
+        }
         private void SelectCable(string id) { Select(""); SelectedLink = id; }
 
         public DeviceSpec Add(DeviceKind kind, float x, float z)
@@ -94,12 +102,22 @@ namespace PacketAdventure.Game
 
         public bool Connect(string a, string b)
         {
+            if (Net.Spec.Device(a) == null || Net.Spec.Device(b) == null) return false;
             if (Net.Spec.LinkBetween(a, b) != null) { GameManager.I.Ui.Toast("この2台はもうつながっている", "bad"); return false; }
             if (Net.Spec.Connect(a, b) == null) { GameManager.I.Ui.Toast("空いているポートが無い", "bad"); return false; }
             return true;
         }
 
-        public void Delete(string id) { Net.Spec.Remove(id); if (Models.TryGetValue(id, out var g)) Destroy(g); Models.Remove(id); Select(""); GameManager.I.NetworkChanged(); }
+        public void Delete(string id)
+        {
+            Net.Spec.Remove(id);
+            if (Models.TryGetValue(id, out var g)) Destroy(g);
+            Models.Remove(id);
+            if (ConnectFrom == id) ConnectFrom = "";
+            if (drag == id) drag = "";
+            Select("");
+            GameManager.I.NetworkChanged();
+        }
         public void DeleteLink(string id) { Net.Spec.links.RemoveAll(l => l.id == id); Select(""); GameManager.I.NetworkChanged(); }
 
         public void Tick(bool typing)
@@ -117,10 +135,15 @@ namespace PacketAdventure.Game
                 var v = new Vector3((kb.dKey.isPressed ? 1 : 0) - (kb.aKey.isPressed ? 1 : 0), 0, (kb.wKey.isPressed ? 1 : 0) - (kb.sKey.isPressed ? 1 : 0));
                 center += Quaternion.Euler(0, yaw, 0) * v * zoom * 0.6f * Time.deltaTime;
                 center = new Vector3(Mathf.Clamp(center.x, -HalfX, HalfX), 0, Mathf.Clamp(center.z, -HalfZ, HalfZ));
-                if (kb.deleteKey.wasPressedThisFrame) { if (Selected != "") Delete(Selected); else if (SelectedLink != "") DeleteLink(SelectedLink); GameManager.I.Ui.RefreshBench(); }
+                if (kb.deleteKey.wasPressedThisFrame)
+                {
+                    if (Selected != "") { Delete(Selected); GameManager.I.Ui.RefreshBench(); }
+                    else if (SelectedLink != "") { DeleteLink(SelectedLink); GameManager.I.Ui.RefreshBench(); }
+                }
             }
             View();
-            if (GameManager.I.Ui.ModalOpen) return;
+            if (GameManager.I.Ui.ModalOpen) { drag = ""; return; }
+            if (ConnectFrom != "" && Net.Spec.Device(ConnectFrom) == null) ConnectFrom = "";
 
             var ray = cam.ScreenPointToRay(mouse.position.ReadValue());
             if (mouse.leftButton.wasPressedThisFrame && !over)
@@ -136,7 +159,11 @@ namespace PacketAdventure.Game
                     else { if (Connect(ConnectFrom, hit)) { Sfx.Play("ok"); GameManager.I.NetworkChanged(); } ConnectFrom = ""; Select(hit); }
                     GameManager.I.Ui.RefreshBench();
                 }
-                else if (hit == "" && Ground(ray, out var g)) { var d = Add((DeviceKind)System.Enum.Parse(typeof(DeviceKind), Tool), g.x, g.z); Sfx.Play("click"); GameManager.I.NetworkChanged(); Select(d.id); GameManager.I.Ui.RefreshBench(); }
+                else if (hit == "" && Ground(ray, out var g))
+                {
+                    if (Net.Spec.devices.Any(o => o.x == g.x && o.z == g.z)) GameManager.I.Ui.Toast("そこにはもう機器がある", "bad");
+                    else { var d = Add((DeviceKind)System.Enum.Parse(typeof(DeviceKind), Tool), g.x, g.z); Sfx.Play("click"); GameManager.I.NetworkChanged(); Select(d.id); GameManager.I.Ui.RefreshBench(); }
+                }
                 else if (hit != "") { Select(hit); GameManager.I.Ui.RefreshBench(); }
             }
             if (drag != "" && mouse.leftButton.isPressed && Net.Spec.Device(drag) != null)
@@ -148,7 +175,7 @@ namespace PacketAdventure.Game
                     if (!Net.Spec.devices.Any(o => o != d && o.x == g.x && o.z == g.z) && (d.x != g.x || d.z != g.z)) { d.x = g.x; d.z = g.z; Models[drag].transform.position = Obs.Pos(d); Select(drag); Obs.Refresh(); }
                 }
             }
-            if (mouse.leftButton.wasReleasedThisFrame) { if (drag != "" && moved) GameManager.I.NetworkChanged(false); drag = ""; }
+            if (mouse.leftButton.wasReleasedThisFrame) { if (drag != "" && moved) { GameManager.I.NetworkChanged(false); GameManager.I.Ui.RefreshBench(); } drag = ""; }
         }
 
         private float shift;

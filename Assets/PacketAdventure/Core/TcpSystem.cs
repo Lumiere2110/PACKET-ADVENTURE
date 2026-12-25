@@ -96,7 +96,13 @@ namespace PacketAdventure.Net
 
         internal void Receive(Packet p, StepRecord rec)
         {
-            if ((p.Flags & TcpFlags.Rst) != 0) { rec.Add("RSTを受信：接続を拒否された", Verdict.Drop); Kill("接続を拒否された（RST：そのポートで待つサービスが無い）"); return; }
+            if ((p.Flags & TcpFlags.Rst) != 0)
+            {
+                if (State == "CLOSED") return;
+                rec.Add("RSTを受信：接続を拒否された", Verdict.Drop);
+                Kill("接続を拒否された（RST：そのポートで待つサービスが無い）");
+                return;
+            }
 
             if ((p.Flags & TcpFlags.Ack) != 0) Acked(p, rec);
 
@@ -104,9 +110,10 @@ namespace PacketAdventure.Net
             {
                 if (expect < 0)
                 {
-                    expect = p.Seq + 1;
                     if (State == "SYN_SENT")
                     {
+                        if ((p.Flags & TcpFlags.Ack) == 0 || una != next) { rec.Add("SYNに対する正しいACKが無いので無視", Verdict.Discard); return; }
+                        expect = p.Seq + 1;
                         State = "ESTABLISHED";
                         rec.Add("SYN+ACKを受信 → ACKを返して接続確立（3ウェイハンドシェイク完了）", Verdict.Reply);
                         Emit(TcpFlags.Ack, next, null, 0, rec);
@@ -114,21 +121,27 @@ namespace PacketAdventure.Net
                     }
                     else
                     {
+                        expect = p.Seq + 1;
                         State = "SYN_RCVD";
                         rec.Add("SYN（接続要求）を受信 → SYN+ACKを返す", Verdict.Reply);
                         Queue(TcpFlags.Syn, 1, null);
                         Pump(rec);
                     }
                 }
-                else if (State != "SYN_RCVD") Emit(TcpFlags.Ack, next, null, 0, rec);
+                else if (State != "SYN_RCVD")
+                {
+                    rec.Add("再送されたSYNを受信 → ACKを返す", Verdict.Reply);
+                    Emit(TcpFlags.Ack, next, null, 0, rec);
+                }
                 return;
             }
+            if (expect < 0) { rec.Add("接続確立前のパケットなので無視", Verdict.Discard); return; }
 
             var len = p.DataLen + ((p.Flags & TcpFlags.Fin) != 0 ? 1 : 0);
             if (len == 0) { Pump(rec); return; }
             if (p.Seq > expect)
             {
-                early[p.Seq] = p;
+                if (early.Count < 64 || early.ContainsKey(p.Seq)) early[p.Seq] = p;
                 rec.Add("順番が飛んでいる（" + expect + " を待っているのに " + p.Seq + " が来た）→ 取っておき、" + expect + " をもう一度要求", Verdict.Reply);
                 Emit(TcpFlags.Ack, next, null, 0, rec);
                 return;
@@ -160,6 +173,7 @@ namespace PacketAdventure.Net
                 }
             }
             CheckClosed(rec);
+            if (State != "CLOSED") Pump(rec);
         }
 
         private void Accept(Packet p, List<Packet> ready)
@@ -170,7 +184,7 @@ namespace PacketAdventure.Net
 
         private void Acked(Packet p, StepRecord rec)
         {
-            if (p.Ack > una)
+            if (p.Ack > una && p.Ack <= next)
             {
                 una = p.Ack; dup = 0;
                 outbox.RemoveAll(i => i.SentAt >= 0 && i.Seq + i.Len <= una);
@@ -206,6 +220,11 @@ namespace PacketAdventure.Net
         internal static void Receive(NetworkSystem net, Node node, Packet p, int commId, StepRecord rec)
         {
             var c = node.Tcp.LastOrDefault(t => t.RemoteIp == p.Src && t.RemotePort == p.SPort && t.LocalPort == p.DPort);
+            if (c != null && c.State == "CLOSED" && (p.Flags & (TcpFlags.Syn | TcpFlags.Ack)) == TcpFlags.Syn)
+            {
+                node.Tcp.Remove(c);
+                c = null;
+            }
             if (c != null) { c.Receive(p, rec); return; }
             if ((p.Flags & TcpFlags.Rst) != 0) return;
             if ((p.Flags & (TcpFlags.Syn | TcpFlags.Ack)) == TcpFlags.Syn && ServerSystem.Listens(node.Spec, p.DPort))
@@ -235,14 +254,15 @@ namespace PacketAdventure.Net
             var s = node.Spec;
             if (p.DPort == UdpDataPort && s.receiver)
             {
-                rec.Add("UDPデータ " + p.Data.Part + "/" + p.Data.Parts + " を受信（確認応答は返さない）", Verdict.Deliver);
+                var label = p.Data != null ? p.Data.Part + "/" + p.Data.Parts + " " : "";
+                rec.Add("UDPデータ " + label + "を受信（確認応答は返さない）", Verdict.Deliver);
                 net.Comm(commId)?.CountReceived();
                 return true;
             }
             if (p.DPort == DnsPort && s.dnsServer)
             {
-                var name = p.Data.Name.ToLowerInvariant();
-                var z = s.zone.Find(r => r.name.ToLowerInvariant() == name);
+                var name = (p.Data?.Name ?? "").Trim().TrimEnd('.').ToLowerInvariant();
+                var z = s.zone.Find(r => (r.name ?? "").Trim().TrimEnd('.').ToLowerInvariant() == name);
                 rec.Add("DNSの問い合わせ「" + name + "」→ " + (z != null ? "Aレコード " + z.ip + " を回答" : "登録が無い（NXDOMAIN）と回答"), Verdict.Reply);
                 reply(new Packet
                 {
@@ -257,37 +277,55 @@ namespace PacketAdventure.Net
 
         private static void Dhcp(NetworkSystem net, Node node, Packet p, int commId, StepRecord rec)
         {
-            var d = p.Data.Dhcp;
+            var d = p.Data?.Dhcp;
+            if (d == null || (d.Type != "DISCOVER" && d.Type != "REQUEST")) return;
             var cfg = node.Spec.dhcp;
             var self = IpLayer.PortIp(node, 0);
+            if (self == 0) { rec.Add("DHCP：自分のIPアドレスが設定されていないので応答できない", Verdict.Drop); return; }
             if (d.Type == "REQUEST" && d.Server != self) { rec.Add("別のDHCPサーバーが選ばれたので何もしない", Verdict.Discard); return; }
-            var lease = node.Leases.Find(l => l.Mac == d.ClientMac);
-            if (!Ip.TryParse(cfg.start, out var from) || !Ip.TryParse(cfg.end, out var to) || from > to)
+            if (!Ip.TryParse(cfg.start, out var from) || !Ip.TryParse(cfg.end, out var to) || from > to || cfg.prefix < 1 || cfg.prefix > 30)
             {
                 rec.Add("DHCP：貸し出し範囲の設定がおかしいので応答できない", Verdict.Drop);
                 return;
             }
-            if (lease != null && (lease.Ip < from || lease.Ip > to)) { node.Leases.Remove(lease); lease = null; }
-            if (lease == null)
-            {
-                for (var ip = from; ip <= to && lease == null; ip++)
-                {
-                    var x = ip;
-                    if (x != self && node.Leases.All(l => l.Ip != x)) lease = new Lease { Mac = d.ClientMac, Ip = x };
-                }
-                if (lease == null) { rec.Add("DHCP：貸し出せるアドレスが残っていない", Verdict.Drop); return; }
-                node.Leases.Add(lease);
-            }
             Ip.TryParse(cfg.gateway, out var gw); Ip.TryParse(cfg.dns, out var dns);
+            var lease = node.Leases.Find(l => l.Mac == d.ClientMac);
+            if (lease != null && (lease.Ip < from || lease.Ip > to)) { node.Leases.Remove(lease); lease = null; }
+            uint assigned = 0;
+            if (d.Type == "REQUEST")
+            {
+                if (d.Address >= from && d.Address <= to && d.Address != 0 && d.Address != Ip.Broadcast && d.Address != self &&
+                    node.Leases.All(l => l.Ip != d.Address || l.Mac == d.ClientMac))
+                {
+                    assigned = d.Address;
+                    if (lease != null) lease.Ip = assigned;
+                    else node.Leases.Add(new Lease { Mac = d.ClientMac, Ip = assigned });
+                }
+                else if (lease != null) assigned = lease.Ip;
+                else { rec.Add("DHCP：要求されたアドレスはすでに使われている", Verdict.Drop); return; }
+            }
+            else
+            {
+                if (lease != null) assigned = lease.Ip;
+                else
+                {
+                    for (ulong ip = from; ip <= to; ip++)
+                    {
+                        var x = (uint)ip;
+                        if (x != 0 && x != Ip.Broadcast && x != self && node.Leases.All(l => l.Ip != x)) { assigned = x; break; }
+                    }
+                    if (assigned == 0) { rec.Add("DHCP：貸し出せるアドレスが残っていない", Verdict.Drop); return; }
+                }
+            }
             var type = d.Type == "DISCOVER" ? "OFFER" : "ACK";
-            rec.Add("DHCP " + d.Type + " を受信 → " + type + "：" + Ip.Text(lease.Ip) + "/" + cfg.prefix + (type == "OFFER" ? " を提案" : " の貸し出しを確定"), Verdict.Reply);
+            rec.Add("DHCP " + d.Type + " を受信 → " + type + "：" + Ip.Text(assigned) + "/" + cfg.prefix + (type == "OFFER" ? " を提案" : " の貸し出しを確定"), Verdict.Reply);
             IpLayer.HostSend(net, node, new Packet
             {
                 Src = self, Dst = Ip.Broadcast, Proto = Proto.Udp, SPort = DhcpServerPort, DPort = DhcpClientPort, DataLen = 240,
                 Data = new Msg
                 {
-                    Kind = "DHCP", Name = type, Text = "IP " + Ip.Text(lease.Ip) + "/" + cfg.prefix + "、GW " + cfg.gateway + "、DNS " + cfg.dns,
-                    Dhcp = new DhcpOffer { Type = type, ClientMac = d.ClientMac, Address = lease.Ip, Prefix = cfg.prefix, Gateway = gw, Dns = dns, Server = self }
+                    Kind = "DHCP", Name = type, Text = "IP " + Ip.Text(assigned) + "/" + cfg.prefix + "、GW " + cfg.gateway + "、DNS " + cfg.dns,
+                    Dhcp = new DhcpOffer { Type = type, ClientMac = d.ClientMac, Address = assigned, Prefix = cfg.prefix, Gateway = gw, Dns = dns, Server = self }
                 }
             }, commId, rec);
         }

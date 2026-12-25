@@ -98,9 +98,11 @@ namespace PacketAdventure.Content
                     new Objective("Q キーで確認問題に答える", "SW-C1 のMACアドレス表と、PC-D を調べたときに出るMACアドレスを見比べよう。", c =>
                     {
                         var sw = c.Net.Node("sw-c1");
+                        var mac = c.Net.Node("pc-d").Spec.Mac(0);
+                        var learned = sw.MacTable.Find(m => m.Mac == mac);
                         var l = c.Net.Spec.LinkBetween("pc-d", "sw-c1");
-                        var port = l == null ? 1 : l.a == "sw-c1" ? l.ap : l.bp;
-                        return new Question("PC-D のMACアドレスは " + c.Net.Node("pc-d").Spec.Mac(0) + "。SW-C1 はこれをどのポートとして覚えた？", port,
+                        var port = learned != null ? learned.Port : l == null ? 1 : l.a == "sw-c1" ? l.ap : l.bp;
+                        return new Question("PC-D のMACアドレスは " + mac + "。SW-C1 はこれをどのポートとして覚えた？", port,
                             "スイッチは、届いたフレームの「送信元MAC」と「入ってきたポート」を組にして覚える。だから次からは、そのポートにだけ送れる。", sw.Spec.ports.Select(p => p.name).ToArray());
                     }),
                 },

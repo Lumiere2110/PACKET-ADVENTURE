@@ -81,16 +81,26 @@ namespace PacketAdventure.Game
             foreach (var m in Content.Missions.All.Take(9)) if (!G.Progress.Done(m.Id)) G.Progress.completed.Add(m.Id);
             foreach (var e in Pedia.All.Take(30)) if (!G.Progress.pedia.Contains(e.Id)) G.Progress.pedia.Add(e.Id);
             G.Progress.chips = 260; G.Progress.scan = 2; G.Missions.RestoreCity(); G.Missions.Abandon();
-            foreach (var a in City.Areas) { G.Warp(a.Id); G.Cam.Pitch = 24; G.Cam.Distance = 15; G.Cam.Yaw = 20; G.Cam.Snap(); yield return Shot("area-" + a.Id, 4f); }
+            foreach (var a in City.Areas)
+            {
+                G.Warp(a.Id); G.Cam.Pitch = 24; G.Cam.Distance = 15; G.Cam.Yaw = 20; G.Cam.Snap();
+                yield return Shot("area-" + a.Id, 4f);
+                var d = Vector3.Distance(G.Camera.transform.position, G.Player.transform.position);
+                Check(d > 10, "ワープ後にカメラが遮られない：" + a.Id + " " + d.ToString("0.0"));
+            }
             G.Warp("defense"); G.Run("HTTP", "sec", "https://portal.city.net/", 5); G.PacketCam = true; yield return Shot("packetcam", 5); G.PacketCam = false; G.CityObs.SkipToEnd(); yield return null;
             Check(G.CityNet.Comms.Last().Ok, "防衛地区から HTTPS：" + G.CityNet.Comms.Last().Result);
             G.OpenDevice("fw"); yield return Shot("fw"); G.Ui.CloseModal(); G.OpenDevice("r2"); yield return Shot("router"); G.Ui.CloseModal(); G.OpenDevice("dns"); yield return Shot("dns"); G.Ui.CloseModal(); G.OpenDevice("sw-m1"); yield return Shot("switch"); G.Ui.CloseModal();
             foreach (var tab in new[] { "ミッション", "通信記録", "図鑑", "地図", "ロボット", "設定" }) { G.Ui.OpenMenu(tab); yield return Shot("menu-" + tab, 0.3f); G.Ui.CloseModal(); }
             G.StartBench(false, Presets.All[1]); yield return Shot("experiment", 1); G.Bench.Select("PC-1"); G.Ui.RefreshBench(); G.Run("ping", "PC-1", "192.168.2.80", 5); yield return Shot("experiment-ping", 2.2f);
             G.Obs.SkipToEnd(); yield return null; Check(G.Net.Comms.Last().Ok, "実験モードの ping");
+            Check(G.CityObs.Suspended, "実験モード中は都市の通信を止めている");
+            var stay = G.Player.transform.position; G.Player.AutoMove = new Vector2(0, 1); yield return new WaitForSecondsRealtime(0.3f); G.Player.AutoMove = Vector2.zero;
+            Check((G.Player.transform.position - stay).sqrMagnitude < 0.001f, "実験モード中は都市のロボットが動かない");
             G.StartBench(true); yield return Shot("build-empty");
             foreach (var (k, x, z) in new[] { (DeviceKind.Pc, -15f, 6f), (DeviceKind.Switch, -6f, 3f), (DeviceKind.Router, 3f, 3f), (DeviceKind.Server, 12f, 3f), (DeviceKind.AccessPoint, -6f, -6f), (DeviceKind.Tablet, -12f, -9f), (DeviceKind.Firewall, 12f, -9f) }) G.Bench.Add(k, x, z);
             G.NetworkChanged(); foreach (var (a, b) in new[] { ("PC1", "スイッチ1"), ("スイッチ1", "ルーター1"), ("ルーター1", "サーバー1"), ("スイッチ1", "アクセスポイント1"), ("タブレット1", "アクセスポイント1") }) Check(G.Bench.Connect(a, b), a + " と " + b + " をつなぐ");
+            var tmp = G.Bench.Add(DeviceKind.Pc, 15f, -9f); G.NetworkChanged(); G.Bench.Delete(tmp.id); Check(!G.Bench.Connect(tmp.id, "PC1"), "削除済み機器への接続が安全に失敗する");
             AutoConfig.Apply(G.Net.Spec); G.NetworkChanged(); G.Ui.RefreshBench(); Check(AutoConfig.CheckAll(G.Net.Spec, out _).Count == 0, "構築モードの自動設定で全端末がつながる"); yield return Shot("build");
             G.GoTitle(); yield return Shot("title2", 1);
             log.AppendLine("平均 fps " + (Time.frameCount / Time.realtimeSinceStartup).ToString("0"));

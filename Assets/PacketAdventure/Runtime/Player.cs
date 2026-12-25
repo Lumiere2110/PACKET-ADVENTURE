@@ -27,6 +27,12 @@ namespace PacketAdventure.Game
 
         private void Update()
         {
+            if (GameManager.I == null || GameManager.I.Mode != Mode.City)
+            {
+                velocity = Vector3.zero;
+                if (Model != null) Model.Velocity = Vector3.zero;
+                return;
+            }
             var kb = Keyboard.current;
             var input = AutoMove; var run = false; var jump = false;
             if (!Frozen && kb != null)
