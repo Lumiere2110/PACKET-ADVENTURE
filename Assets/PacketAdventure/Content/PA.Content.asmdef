@@ -1,0 +1,1 @@
+{ "name": "PA.Content", "rootNamespace": "PacketAdventure.Content", "references": ["PA.Core"], "noEngineReferences": true, "autoReferenced": false }

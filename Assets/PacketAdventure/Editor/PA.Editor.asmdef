@@ -1,0 +1,1 @@
+{ "name": "PA.Editor", "rootNamespace": "PacketAdventure.EditorTools", "references": ["PA.Core", "PA.Content", "PA.Game", "Unity.InputSystem", "Unity.RenderPipelines.Core.Runtime", "Unity.RenderPipelines.Universal.Runtime", "Unity.RenderPipelines.Universal.Editor"], "includePlatforms": ["Editor"], "autoReferenced": false }

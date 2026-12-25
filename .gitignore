@@ -1,0 +1,28 @@
+# Unity
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+# Unity が生成する IDE ファイル（ルート直下のみ。Tests.DotNet の csproj は管理対象）
+/*.csproj
+/*.sln
+/*.slnx
+.vs/
+.vscode/
+.idea/
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+crashlytics-build.properties
+# dotnet test
+Tests.DotNet/bin/
+Tests.DotNet/obj/
+Tests.DotNet/TestResults/
+/Assets/_Recovery*
+# テスト実行が途中で止まったときに残る一時シーン
+/Assets/InitTestScene*

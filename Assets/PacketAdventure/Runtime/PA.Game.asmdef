@@ -1,0 +1,1 @@
+{ "name": "PA.Game", "rootNamespace": "PacketAdventure.Game", "references": ["PA.Core", "PA.Content", "Unity.InputSystem", "Unity.TextMeshPro", "Unity.RenderPipelines.Core.Runtime", "Unity.RenderPipelines.Universal.Runtime"], "autoReferenced": false }
