@@ -83,7 +83,7 @@ namespace PacketAdventure.Game
             Application.targetFrameRate = -1;
             var args = Environment.GetCommandLineArgs();
             var shot = Array.IndexOf(args, "-pa-autoshot");
-            if (shot >= 0) SaveSystem.Disabled = true;
+            Auto = shot >= 0; if (Auto) SaveSystem.Disabled = true;
             Environment_();
             CityNet = new NetworkSystem(PacketAdventure.Content.City.Healthy());
             City = new GameObject("City").AddComponent<CityBuilder>(); City.Build(CityNet.Spec);
@@ -169,6 +169,8 @@ namespace PacketAdventure.Game
             Bench.Show(true); Ui.ShowBench(); Bench.View();
         }
 
+        /// <summary>自動確認（-pa-autoshot）で動いている。</summary>
+        public bool Auto { get; private set; }
         private float lockedFor;
 #if UNITY_WEBGL && !UNITY_EDITOR
         [System.Runtime.InteropServices.DllImport("__Internal")] private static extern int PA_IsPointerLocked();
@@ -179,6 +181,7 @@ namespace PacketAdventure.Game
         public void Lock(bool on)
         {
             wantLock = on;
+            if (Auto) return; // 自動確認では、人のマウスをつかまない
             if (on && !MouseLocked) Cursor.lockState = CursorLockMode.None; // ブラウザで外れたあとは、いったん戻さないと固定し直されない
             Cursor.lockState = on ? CursorLockMode.Locked : CursorLockMode.None; Cursor.visible = !on;
         }

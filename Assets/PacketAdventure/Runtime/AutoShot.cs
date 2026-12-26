@@ -18,7 +18,7 @@ namespace PacketAdventure.Game
 
         private void Awake()
         {
-            Application.runInBackground = true;
+            Application.runInBackground = true; AudioListener.volume = 0;
             Application.logMessageReceived += (m, s, t) => { if (t == LogType.Error || t == LogType.Exception || t == LogType.Assert) { failed = true; log.AppendLine("ERROR " + m + "\n" + s); } };
         }
         private IEnumerator Shot(string name, float wait = 0.5f)

@@ -61,10 +61,10 @@ dotnet test Tests.DotNet
 & "C:\Program Files\Unity\Hub\Editor\6000.6.3f1\Editor\Unity.exe" -batchmode -quit -projectPath . -logFile Logs\build.log -executeMethod PacketAdventure.EditorTools.ProjectSetup.BuildWindows
 ```
 
-ビルドから自動プレイでの動作確認までまとめて行うには `tools/play-check.sh`（Git Bash）。確認だけなら次のとおり（セーブには触りません）：
+ビルドから自動プレイでの動作確認までまとめて行うには `tools/play-check.sh`（Git Bash）。ゲームは見えないデスクトップで動くので、画面もマウスも奪いません。確認だけなら次のとおり（セーブには触りません）：
 
 ```powershell
-.\Builds\Windows\PacketAdventure.exe -pa-autoshot "$PWD\Logs\shots"
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hidden.ps1 240 Builds\Windows\PacketAdventure.exe -pa-autoshot "$PWD\Logs\shots"
 ```
 
 ブラウザ版は `ProjectSetup.BuildWebGL`（`-buildTarget WebGL`）でビルドし、`tools/publish-web.sh` で `gh-pages` ブランチへ出します。
