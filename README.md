@@ -58,7 +58,7 @@ dotnet test Tests.DotNet
 ```
 
 ```powershell
-& "C:\Program Files\Unity\Hub\Editor\6000.6.3f1\Editor\Unity.exe" -batchmode -quit -projectPath . -logFile Logs\build.log -executeMethod PacketAdventure.EditorTools.ProjectSetup.BuildWindows
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\run-hidden.ps1 1800 "C:\Program Files\Unity\Hub\Editor\6000.6.3f1\Editor\Unity.exe" -batchmode -quit -projectPath . -logFile Logs\build.log -executeMethod PacketAdventure.EditorTools.ProjectSetup.BuildWindows
 ```
 
 ビルドから自動プレイでの動作確認までまとめて行うには `tools/play-check.sh`（Git Bash）。ゲームは見えないデスクトップで動くので、画面もマウスも奪いません。確認だけなら次のとおり（セーブには触りません）：

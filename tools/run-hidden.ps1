@@ -1,6 +1,7 @@
-﻿# 動作確認用のゲームを、見えない別のデスクトップで起動する。人が使っている画面・キー・マウスを奪わない。
-#   powershell -NoProfile -ExecutionPolicy Bypass -File tools/run-hidden.ps1 制限秒数 ゲーム.exe 引数…
-# 終了コードはゲームのもの。時間切れは 124、起動できないときは 125。このスクリプトが止まればゲームも終わる。
+﻿# 動作確認用のゲームや Unity 本体を、見えない別のデスクトップで起動する。人が使っている画面・キー・マウスを奪わない。
+# Unity 本体は -batchmode でも前面を奪うので、ビルドとテストもこれを通す。
+#   powershell -NoProfile -ExecutionPolicy Bypass -File tools/run-hidden.ps1 制限秒数 起動する.exe 引数…
+# 終了コードは起動したもの。時間切れは 124、起動できないときは 125。このスクリプトが止まれば、起動したものも終わる。
 $ErrorActionPreference = "Stop"
 Add-Type -TypeDefinition @'
 using System; using System.ComponentModel; using System.Runtime.InteropServices; using System.Text;
@@ -25,7 +26,7 @@ public static class HiddenRun {
     var name = "GameCheck" + System.Diagnostics.Process.GetCurrentProcess().Id;
     var desk = CreateDesktopW(name, IntPtr.Zero, IntPtr.Zero, 0, 0x10000000, IntPtr.Zero); Ok(desk != IntPtr.Zero, "CreateDesktop");
     var job = CreateJobObjectW(IntPtr.Zero, IntPtr.Zero); Ok(job != IntPtr.Zero, "CreateJobObject");
-    var lim = new Limits { flags = 0x2000 }; Ok(SetInformationJobObject(job, 9, ref lim, Marshal.SizeOf(lim)), "SetInformationJobObject"); // 閉じたら中のプロセスも終わる
+    var lim = new Limits { flags = 0x3000 }; Ok(SetInformationJobObject(job, 9, ref lim, Marshal.SizeOf(lim)), "SetInformationJobObject"); // 閉じたら終わる。子は入れない（Unity のライセンス係は、ほかの Unity と共用なので終わらせない）
     var si = new SI { desktop = "winsta0\\" + name }; si.cb = Marshal.SizeOf(si); PI pi;
     Ok(CreateProcessW(exe, new StringBuilder("\"" + exe + "\" " + args), IntPtr.Zero, IntPtr.Zero, false, 4, IntPtr.Zero, dir, ref si, out pi), "CreateProcess"); // 4 = 止めたまま作る
     try {
